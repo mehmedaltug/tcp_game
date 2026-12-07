@@ -35,9 +35,7 @@ BLUE_TINT = (234, 242, 252)
 GREEN = (22, 134, 72)
 GREEN_TINT = (232, 247, 238)
 AMBER = (194, 118, 12)
-AMBER_TINT = (254, 245, 226)
 RED = (192, 52, 46)
-RED_TINT = (253, 236, 235)
 GOLD = (176, 128, 12)
 GOLD_BG = (255, 248, 220)
 GOLD_INK = (107, 79, 0)
@@ -371,16 +369,26 @@ class PygameApp:
                    70, min(panel.bottom + 16, h - 26), MUTED, self.small)
 
     # ------------------------------------------------------------ game screen
-    def _last_peer_packet_text(self):
+    def _own_last_packet_text(self):
         if not self.session or not self.session.engine:
-            return "No packet received yet."
+            return "Our last: —"
+        me = self.session.side
+        for entry in reversed(self.session.engine.timeline):
+            if entry.kind == "PKT" and entry.side == me and not entry.cancelled:
+                p = entry.pkt
+                return "Our last (#%d): seq=%d  ack=%d  rwnd=%d  len=%d" % (
+                    entry.n, p["seq"], p["ack"], p["rwnd"], p["length"])
+        return "Our last: no packet sent yet"
+
+    def _peer_last_ack_text(self):
+        if not self.session or not self.session.engine:
+            return "Peer last ACK: —"
         peer = "B" if self.session.side == "A" else "A"
         for entry in reversed(self.session.engine.timeline):
             if entry.kind == "PKT" and entry.side == peer and not entry.cancelled:
                 p = entry.pkt
-                return "Last from %s (#%d):  seq=%d  ack=%d  rwnd=%d  len=%d" % (
-                    peer, entry.n, p["seq"], p["ack"], p["rwnd"], p["length"])
-        return "No valid packet received from Player %s yet." % peer
+                return "Last ACK from %s (#%d): ack=%d" % (peer, entry.n, p["ack"])
+        return "Last ACK from %s: none yet" % peer
 
     def _turn_banner_info(self):
         """Return (bg_color, headline, subtitle, clock_label, is_my_turn)."""
@@ -473,7 +481,7 @@ class PygameApp:
         y += 38
 
         # ---- Scoreboard card (highlights active turn side)
-        score_rect = pygame.Rect(left.x + 16, y, left.w - 32, 74)
+        score_rect = pygame.Rect(left.x + 16, y, left.w - 32, 70)
         self._panel(score_rect, SURFACE, LINE_SOFT, radius=9)
         half_w = (score_rect.w - 18) // 2
         box_a = pygame.Rect(score_rect.x + 6, score_rect.y + 6, half_w, score_rect.h - 12)
@@ -487,31 +495,31 @@ class PygameApp:
                     radius=7, border_width=2 if b_active else 1)
 
         a_name = "A · MACHINE" if self.session.mode == "auto" else "A · SERVER"
-        self._text(a_name, box_a.x + 10, box_a.y + 7, BLUE, self.tiny)
-        self._text(str(eng.score["A"]), box_a.x + 10, box_a.y + 22, INK, self.score_font)
+        self._text(a_name, box_a.x + 10, box_a.y + 6, BLUE, self.tiny)
+        self._text(str(eng.score["A"]), box_a.x + 10, box_a.y + 20, INK, self.score_font)
         if a_active:
-            self._pill("TURN", box_a.right - 8, box_a.y + 7, BLUE, PANEL, right=True)
+            self._pill("TURN", box_a.right - 8, box_a.y + 6, BLUE, PANEL, right=True)
 
-        self._text("B · CLIENT", box_b.x + 10, box_b.y + 7, GREEN, self.tiny)
-        self._text(str(eng.score["B"]), box_b.x + 10, box_b.y + 22, INK, self.score_font)
+        self._text("B · CLIENT", box_b.x + 10, box_b.y + 6, GREEN, self.tiny)
+        self._text(str(eng.score["B"]), box_b.x + 10, box_b.y + 20, INK, self.score_font)
         if b_active:
-            self._pill("TURN", box_b.right - 8, box_b.y + 7, GREEN, PANEL, right=True)
+            self._pill("TURN", box_b.right - 8, box_b.y + 6, GREEN, PANEL, right=True)
 
-        y = score_rect.bottom + 12
+        y = score_rect.bottom + 10
 
         # ---- Turn + Timer banner
         bg_col, headline, subtitle, clock_lbl, is_my_turn = self._turn_banner_info()
         left_time = self.session.time_left()
-        banner = pygame.Rect(left.x + 16, y, left.w - 32, 70)
+        banner = pygame.Rect(left.x + 16, y, left.w - 32, 66)
         pygame.draw.rect(self.screen, bg_col, banner, border_radius=9)
 
         # Right-side clock box
-        clock_box = pygame.Rect(banner.right - 92, banner.y + 8, 84, banner.h - 16)
+        clock_box = pygame.Rect(banner.right - 92, banner.y + 7, 84, banner.h - 14)
         if self.session.closed:
             clock_bg = (140, 42, 38)
             timer_str = "--"
         elif left_time is None:
-            clock_bg = (0, 0, 0, 0)
+            clock_bg = (max(0, bg_col[0] - 18), max(0, bg_col[1] - 18), max(0, bg_col[2] - 18))
             timer_str = "OFF"
         elif left_time <= 10:
             clock_bg = RED
@@ -523,91 +531,110 @@ class PygameApp:
             clock_bg = (max(0, bg_col[0] - 18), max(0, bg_col[1] - 18), max(0, bg_col[2] - 18))
             timer_str = "%d s" % int(left_time + 0.999)
 
-        if left_time is None and not self.session.closed:
-            clock_bg = (max(0, bg_col[0] - 18), max(0, bg_col[1] - 18), max(0, bg_col[2] - 18))
         pygame.draw.rect(self.screen, clock_bg, clock_box, border_radius=6)
-        self._text(clock_lbl, clock_box.centerx, clock_box.y + 12, (230, 238, 236), self.tiny, center=True)
-        self._text(timer_str, clock_box.centerx, clock_box.y + 34, PANEL, self.bold, center=True)
+        self._text(clock_lbl, clock_box.centerx, clock_box.y + 11, (230, 238, 236), self.tiny, center=True)
+        self._text(timer_str, clock_box.centerx, clock_box.y + 33, PANEL, self.bold, center=True)
 
         text_max_w = clock_box.left - banner.x - 24
         hl_lines = self._wrap_lines(headline, self.font_bold, text_max_w, 1)
         sub_lines = self._wrap_lines(subtitle, self.small, text_max_w, 2)
-        self._text(hl_lines[0], banner.x + 14, banner.y + 11, PANEL, self.font_bold)
+        self._text(hl_lines[0], banner.x + 14, banner.y + 9, PANEL, self.font_bold)
         for idx, sline in enumerate(sub_lines):
-            self._text(sline, banner.x + 14, banner.y + 33 + idx * 15, (236, 243, 241), self.small)
+            self._text(sline, banner.x + 14, banner.y + 31 + idx * 15, (236, 243, 241), self.small)
 
-        y = banner.bottom + 12
+        y = banner.bottom + 10
 
-        # ---- Last received packet strip (Rule-2 safe: derived from non-cancelled timeline)
-        rx_rect = pygame.Rect(left.x + 16, y, left.w - 32, 38)
-        self._panel(rx_rect, SURFACE, LINE_SOFT, radius=7)
-        rx_text = self._wrap_lines(self._last_peer_packet_text(), self.small_bold, rx_rect.w - 20, 1)[0]
-        self._text(rx_text, rx_rect.x + 10, rx_rect.centery, INK, self.small_bold, midleft=True)
-        y = rx_rect.bottom + 12
+        # ---- Telemetry strip (Rule-2 safe: non-cancelled own packet + peer's last ACK)
+        tx_rect = pygame.Rect(left.x + 16, y, left.w - 32, 54)
+        self._panel(tx_rect, SURFACE, LINE_SOFT, radius=7)
+        own_line = self._wrap_lines(self._own_last_packet_text(), self.small_bold, tx_rect.w - 20, 1)[0]
+        ack_line = self._wrap_lines(self._peer_last_ack_text(), self.small_bold, tx_rect.w - 20, 1)[0]
+        peer_col = GREEN if self.session.side == "A" else BLUE
+        self._text(own_line, tx_rect.x + 10, tx_rect.y + 8, INK, self.small_bold)
+        self._text(ack_line, tx_rect.x + 10, tx_rect.y + 29, peer_col, self.small_bold)
+        y = tx_rect.bottom + 10
 
         # ---- Action panel (Human input form OR Auto-mode machine panel)
         if self.role == "server" and self.session.mode == "auto":
-            ctrl_rect = pygame.Rect(left.x + 16, y, left.w - 32, 114)
+            ctrl_rect = pygame.Rect(left.x + 16, y, left.w - 32, 110)
             self._panel(ctrl_rect, SURFACE, LINE_SOFT, radius=9)
             self._text("Machine Controls (Player A)", ctrl_rect.x + 12, ctrl_rect.y + 10, INK, self.font_bold)
             self._text("Packet len: %s B   ·   Auto-playing A" % self.machine_len,
-                       ctrl_rect.x + 12, ctrl_rect.y + 34, MUTED, self.small)
+                       ctrl_rect.x + 12, ctrl_rect.y + 32, MUTED, self.small)
             btn_w = (ctrl_rect.w - 34) // 2
             self._button("machine_errors",
                          "Bad packets: %s" % ("ON" if self.machine_errors else "OFF"),
-                         (ctrl_rect.x + 12, ctrl_rect.y + 62, btn_w, 38),
+                         (ctrl_rect.x + 12, ctrl_rect.y + 60, btn_w, 38),
                          lambda: self._toggle("machine_errors"),
                          selected=self.machine_errors)
             self._button("machine_pretend",
                          "Pretend loss: %s" % ("ON" if self.machine_pretend else "OFF"),
-                         (ctrl_rect.x + 22 + btn_w, ctrl_rect.y + 62, btn_w, 38),
+                         (ctrl_rect.x + 22 + btn_w, ctrl_rect.y + 60, btn_w, 38),
                          lambda: self._toggle("machine_pretend"),
                          selected=self.machine_pretend)
-            y = ctrl_rect.bottom + 12
+            y = ctrl_rect.bottom + 10
         else:
             can_act = self.session.can_act()
             peer_duty = eng.duty and eng.turn != self.session.side
-            form_h = 176 if self.feedback_text else 154
+            form_h = 170 if self.feedback_text else 148
             form_rect = pygame.Rect(left.x + 16, y, left.w - 32, form_h)
             form_border = TEAL if (can_act and not peer_duty) else (AMBER if peer_duty else LINE_SOFT)
             self._panel(form_rect, SURFACE, form_border, radius=9, border_width=2 if can_act else 1)
 
-            self._text("Send Packet", form_rect.x + 12, form_rect.y + 10, INK, self.font_bold)
+            self._text("Send Packet", form_rect.x + 12, form_rect.y + 9, INK, self.font_bold)
             hint = "Tab · Enter to send" if can_act else "Draft allowed while waiting"
-            self._text(hint, form_rect.right - 12, form_rect.y + 13, MUTED, self.tiny, right=True)
+            self._text(hint, form_rect.right - 12, form_rect.y + 12, MUTED, self.tiny, right=True)
 
             inner_w = form_rect.w - 24
             field_gap = 8
             field_w = (inner_w - field_gap * 3) // 4
-            field_y = form_rect.y + 56
+            field_y = form_rect.y + 53
             for i, name in enumerate(("seq", "ack", "rwnd", "len")):
                 fx = form_rect.x + 12 + i * (field_w + field_gap)
                 fkey = "pkt_" + name
                 self._field(
-                    fkey, name.upper(), (fx, field_y, field_w, 38),
+                    fkey, name.upper(), (fx, field_y, field_w, 36),
                     self.packet_values.get(name, ""),
                     focused=self.focus == fkey,
                     dimmed=not can_act,
                     invalid=self.invalid_field == fkey,
-                    label_gap=19,
+                    label_gap=18,
                 )
 
-            btn_y = field_y + 48
+            btn_y = field_y + 45
             btn_gap = 10
             send_w = int((inner_w - btn_gap) * 0.56)
             err_w = inner_w - btn_gap - send_w
             send_lbl = "SEND (WINDOW 0)" if peer_duty else "SEND PACKET"
-            self._button("send", send_lbl, (form_rect.x + 12, btn_y, send_w, 40),
+            self._button("send", send_lbl, (form_rect.x + 12, btn_y, send_w, 38),
                          self._send_packet, disabled=not can_act,
                          accent=not peer_duty, warning=peer_duty)
-            self._button("error", "SEND ERROR", (form_rect.x + 12 + send_w + btn_gap, btn_y, err_w, 40),
+            self._button("error", "SEND ERROR", (form_rect.x + 12 + send_w + btn_gap, btn_y, err_w, 38),
                          self._send_error, disabled=not can_act, danger=can_act)
 
             if self.feedback_text:
                 fb_line = self._wrap_lines(self.feedback_text, self.small_bold, inner_w, 1)[0]
-                self._text(fb_line, form_rect.x + 12, btn_y + 46, self.feedback_color, self.small_bold)
+                self._text(fb_line, form_rect.x + 12, btn_y + 44, self.feedback_color, self.small_bold)
 
-            y = form_rect.bottom + 12
+            y = form_rect.bottom + 10
+
+        # ---- Server live time-limit controls (two-player & auto modes)
+        if self.role == "server":
+            tl_rect = pygame.Rect(left.x + 16, y, left.w - 32, 38)
+            self._panel(tl_rect, SURFACE, LINE_SOFT, radius=7)
+            tl_val = self.session.time_limit
+            tl_lbl = "Time limit: %ds" % tl_val if tl_val > 0 else "Time limit: OFF"
+            self._text(tl_lbl, tl_rect.x + 10, tl_rect.centery, INK, self.small_bold, midleft=True)
+            dis = self.session.closed
+            bx = tl_rect.right - 8
+            toggle_lbl = "OFF" if tl_val > 0 else "60s"
+            self._button("tl_toggle", toggle_lbl, (bx - 48, tl_rect.y + 5, 48, 28),
+                         lambda: self._adjust_time_limit(0 if tl_val > 0 else 60), disabled=dis)
+            self._button("tl_plus", "+15s", (bx - 104, tl_rect.y + 5, 50, 28),
+                         lambda: self._adjust_time_limit(tl_val + 15), disabled=dis)
+            self._button("tl_minus", "-15s", (bx - 160, tl_rect.y + 5, 50, 28),
+                         lambda: self._adjust_time_limit(max(0, tl_val - 15)), disabled=dis or tl_val == 0)
+            y = tl_rect.bottom + 10
 
         # ---- Event Log (fills remaining height above footer)
         footer_h = 40
@@ -903,6 +930,16 @@ class PygameApp:
             self.session.set_bot_switches(self.machine_errors, self.machine_pretend)
             self._info("Machine settings updated.")
             self._toast("Machine settings updated", TEAL)
+
+    def _adjust_time_limit(self, seconds):
+        if not self.session or self.role != "server" or self.session.closed:
+            return
+        seconds = max(0, min(9999, int(seconds)))
+        self.limit_text = str(seconds)
+        self.session.set_time_limit(seconds)
+        msg = "Time limit set to %ds." % seconds if seconds > 0 else "Time limit turned OFF."
+        self._info(msg)
+        self._toast(msg, TEAL)
 
     def _jump_latest(self):
         self.follow_latest = True

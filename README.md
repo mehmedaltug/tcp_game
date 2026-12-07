@@ -6,7 +6,7 @@ timeline graph. Python 3.8+.
 
 ## Install
 
-    pip install -r requirements.txt        # Pygame UI + Matplotlib PNG export
+    pip install -r requirements.txt        # Pygame UI (pygame-ce on Python 3.14+) + Matplotlib PNG export
 
 ## Run (two windows, same computer or two computers)
 
@@ -25,7 +25,7 @@ packets on purpose) and `--machine-pretend` (pretends that packets were lost). T
 also be toggled live in the server window.
 
 Other options: `--machine-len 10` (bytes per machine packet; 40 makes the rwnd demo shorter), `--port 5050`, `--first A|B` (who sends first), `--time-limit 60`
-(seconds, 0 = off; set in the server start menu or command line), `--debug`
+(seconds, 0 = off; adjustable from the server start menu, command line, or live in-game), `--debug`
 (writes hidden validity checks to `logs/checks_*.log`). `python main.py` with no
 arguments opens the role and mode selection screen.
 
@@ -48,8 +48,8 @@ text files under `logs/`.
     tcpgame/bot.py        machine player (auto mode)
     tcpgame/net.py        sockets + JSON-lines message format
     tcpgame/session.py    event ordering (server), sync check, response timer
-    tcpgame/gui.py        Pygame launcher and game interface
-    tcpgame/timeline.py   timeline graph (tkinter live + matplotlib PNG)
+    tcpgame/gui.py        Pygame launcher, game interface, and live packet timeline
+    tcpgame/timeline.py   Matplotlib PNG timeline graph export
     tests/                unit and network tests
     tools/sample_run.py   scripted game for the report
 
