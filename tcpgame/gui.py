@@ -582,9 +582,15 @@ class PygameApp:
                 self._send_packet()
             return
         if event.key == pygame.K_TAB:
-            if self.state == "launcher" and self.role == "client":
-                current = int(self.focus[-1]) if self.focus and self.focus.startswith("ip") else -1
-                self.focus = "ip%d" % ((current + 1) % 4)
+            direction = -1 if event.mod & pygame.KMOD_SHIFT else 1
+            if self.state == "game":
+                packet_fields = ["pkt_seq", "pkt_ack", "pkt_rwnd", "pkt_len"]
+                current = packet_fields.index(self.focus) if self.focus in packet_fields else -1
+                self.focus = packet_fields[(current + direction) % len(packet_fields)]
+                self.replace_on_input = True
+            elif self.state == "launcher" and self.role == "client":
+                current = int(self.focus[-1]) if self.focus and self.focus.startswith("ip") else (0 if direction < 0 else -1)
+                self.focus = "ip%d" % ((current + direction) % 4)
                 self.replace_on_input = True
             return
         if not self.focus:

@@ -1,0 +1,24 @@
+18:02:00 #1  A -> B   seq=100 ack=100 rwnd=600 len=100
+18:02:17 #2  B -> A   ERROR
+18:02:17       == Scenario 1: B caught A's impossible packet. B +1.  #1: rwnd must be between 0 and 100 (got 600)  ->  A 0 : 1 B
+18:02:17    >> Scenario 1: B caught A's impossible packet. B +1. Packet #1 was impossible: rwnd must be between 0 and 100 (got 600); seq=100 skips data: the next byte to send is 0; ack must be 0 (nothing new arrived in order), got 100; flow control: bytes 100..199 exceed B's window (ack 0 + rwnd 100 = 100). Events #1-#2 are cancelled; back to the last valid state, A sends again.  Score A 0 : 1 B
+18:02:26 #3  A -> B   ERROR (wrong)
+18:02:26       == Wrong ERROR: A -1, the game continues  ->  A -1 : 1 B
+18:02:26    >> Wrong ERROR: no impossible packet was sent. A -1. The ERROR is void; A must now send a proper packet.  Score A -1 : 1 B
+18:03:49 #4  A -> B   seq=100 ack=100 rwnd=600 len=100
+18:03:59 #5  B -> A   ERROR
+18:03:59       == Scenario 1: B caught A's impossible packet. B +1.  #4: rwnd must be between 0 and 100 (got 600)  ->  A -1 : 2 B
+18:03:59    >> Scenario 1: B caught A's impossible packet. B +1. Packet #4 was impossible: rwnd must be between 0 and 100 (got 600); seq=100 skips data: the next byte to send is 0; ack must be 0 (nothing new arrived in order), got 100; flow control: bytes 100..199 exceed B's window (ack 0 + rwnd 100 = 100). Events #4-#5 are cancelled; back to the last valid state, A sends again.  Score A -1 : 2 B
+18:04:00 #6  A -> B   seq=100 ack=100 rwnd=600 len=100
+18:04:04 #7  B -> A   ERROR
+18:04:04       == Scenario 1: B caught A's impossible packet. B +1.  #6: rwnd must be between 0 and 100 (got 600)  ->  A -1 : 3 B
+18:04:04    >> Scenario 1: B caught A's impossible packet. B +1. Packet #6 was impossible: rwnd must be between 0 and 100 (got 600); seq=100 skips data: the next byte to send is 0; ack must be 0 (nothing new arrived in order), got 100; flow control: bytes 100..199 exceed B's window (ack 0 + rwnd 100 = 100). Events #6-#7 are cancelled; back to the last valid state, A sends again.  Score A -1 : 3 B
+18:04:06 #8  A -> B   seq=100 ack=100 rwnd=600 len=100
+18:04:10 #9  B -> A   seq=31 ack=31 rwnd=31 len=31
+18:04:17 #10  A -> B   ERROR
+18:04:17       == Scenario 2: B missed the impossible packet and A reported it. A +1.  #8: rwnd must be between 0 and 100 (got 600)  ->  A 0 : 3 B
+18:04:17    >> Scenario 2: B missed the impossible packet and A reported it. A +1. Packet #8 was impossible: rwnd must be between 0 and 100 (got 600); seq=100 skips data: the next byte to send is 0; ack must be 0 (nothing new arrived in order), got 100; flow control: bytes 100..199 exceed B's window (ack 0 + rwnd 100 = 100). Events #8-#10 are cancelled; back to the last valid state, A sends again.  Score A 0 : 3 B
+18:05:02 #11  A -> B   seq=1 ack=0 rwnd=600 len=100
+18:05:11 #12  B -> A   ERROR
+18:05:11       == Scenario 1: B caught A's impossible packet. B +1.  #11: rwnd must be between 0 and 100 (got 600)  ->  A 0 : 4 B
+18:05:11    >> Scenario 1: B caught A's impossible packet. B +1. Packet #11 was impossible: rwnd must be between 0 and 100 (got 600); seq=1 skips data: the next byte to send is 0; flow control: bytes 1..100 exceed B's window (ack 0 + rwnd 100 = 100). Events #11-#12 are cancelled; back to the last valid state, A sends again.  Score A 0 : 4 B
