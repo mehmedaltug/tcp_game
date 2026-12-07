@@ -192,6 +192,17 @@ class TurnAndErrorMessages(unittest.TestCase):
         self.assertEqual(e.turn, "B")
         self.assertFalse(e.duty)
 
+    def test_custom_max_rwnd(self):
+        e = Engine("A", max_rwnd=250)
+        self.assertEqual(e.state.sides["A"].adv_rwnd, 250)
+        self.assertEqual(e.state.sides["B"].peer_rwnd, 250)
+        self.assertEqual(e.check_packet("A", Packet(0, 0, 250, 150)), [])
+        self.assertTrue(e.check_packet("A", Packet(0, 0, 251, 10)))
+        e.apply(pkt("A", 0, 0, 250, 150))
+        self.assertEqual(e.min_rwnd("B"), 100)
+        self.assertEqual(e.check_packet("B", Packet(0, 150, 100, 10)), [])
+        self.assertTrue(e.check_packet("B", Packet(0, 150, 99, 10)))
+
 
 if __name__ == "__main__":
     unittest.main()

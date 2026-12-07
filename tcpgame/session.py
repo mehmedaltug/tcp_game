@@ -22,7 +22,7 @@ import time
 from typing import Callable, List, Optional
 
 from .bot import Bot, BotConfig
-from .engine import Engine, other
+from .engine import Engine, MAX_RWND, other
 from .net import Connection
 
 PROTOCOL_VERSION = 1
@@ -45,7 +45,7 @@ def describe(entry) -> str:
 
 class Session:
     def __init__(self, role: str, conn: Connection, mode: str = "two", first: str = "A",
-                 time_limit: int = 60, bot_cfg: Optional[BotConfig] = None,
+                 time_limit: int = 60, max_rwnd: int = MAX_RWND, bot_cfg: Optional[BotConfig] = None,
                  log_dir: Optional[str] = "logs", bot_delay: float = 0.8, debug: bool = False):
         self.role = role                       # "server" or "client"
         self.side = "A" if role == "server" else "B"
@@ -53,10 +53,11 @@ class Session:
         self.mode = mode
         self.first = first
         self.time_limit = time_limit
+        self.max_rwnd = max(1, int(max_rwnd))
         self.bot_cfg = bot_cfg or BotConfig()
         self.bot_delay = bot_delay
         self.debug = debug
-        self.engine: Optional[Engine] = Engine(first) if role == "server" else None
+        self.engine: Optional[Engine] = Engine(first, max_rwnd=self.max_rwnd) if role == "server" else None
         self.bot = Bot("A", self.bot_cfg) if (role == "server" and mode == "auto") else None
         self.awaiting = False                  # client: action sent, waiting for answer
         self._action_seq = 0
@@ -81,8 +82,8 @@ class Session:
             self.debug_path = os.path.join(log_dir, "checks_%s_%s.log" % (self.role, stamp))
         if role == "server":
             self.conn.send({"type": "WELCOME", "version": PROTOCOL_VERSION, "mode": mode,
-                            "first": first, "time_limit": time_limit, "server_side": "A",
-                            "client_side": "B", "bot": self._bot_info()})
+                            "first": first, "time_limit": time_limit, "max_rwnd": self.max_rwnd,
+                            "server_side": "A", "client_side": "B", "bot": self._bot_info()})
             self._reset_timer()
         else:
             self.conn.send({"type": "HELLO", "version": PROTOCOL_VERSION})
@@ -226,12 +227,13 @@ class Session:
             self.mode = msg["mode"]
             self.first = msg["first"]
             self.time_limit = msg["time_limit"]
-            self.engine = Engine(self.first)
+            self.max_rwnd = max(1, int(msg.get("max_rwnd", MAX_RWND)))
+            self.engine = Engine(self.first, max_rwnd=self.max_rwnd)
             self.started = True
             self.last_event_at = time.monotonic()
-            self.on_info("Connected. Mode: %s, first sender: %s, time limit: %ss."
+            self.on_info("Connected. Mode: %s, first sender: %s, max rwnd: %d, time limit: %ss."
                          % ("auto (machine plays A)" if self.mode == "auto" else "two-player",
-                            self.first, self.time_limit))
+                            self.first, self.max_rwnd, self.time_limit))
             self.on_start()
         elif t == "EVENT":
             ev = msg["ev"]
@@ -270,5 +272,5 @@ class Session:
 
     def export_json(self, path: str) -> None:
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"first": self.first, "score": self.engine.score,
+            json.dump({"first": self.first, "max_rwnd": self.max_rwnd, "score": self.engine.score,
                        "timeline": self.engine.timeline_dicts()}, f, indent=2)

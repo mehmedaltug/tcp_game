@@ -13,7 +13,7 @@ from tcpgame.session import Session  # noqa: E402
 PORT = 5099
 
 
-def make_pair(mode="two", first="A", time_limit=0, cfg=None, port=PORT):
+def make_pair(mode="two", first="A", time_limit=0, max_rwnd=100, cfg=None, port=PORT):
     srv = net.listen(port, "127.0.0.1")
     q = queue.Queue()
     net.accept_async(srv, q)
@@ -21,7 +21,7 @@ def make_pair(mode="two", first="A", time_limit=0, cfg=None, port=PORT):
     sconn, _ = q.get(timeout=5)
     srv.close()
     s = Session("server", sconn, mode=mode, first=first, time_limit=time_limit,
-                bot_cfg=cfg or BotConfig(), log_dir=None, bot_delay=0.0)
+                max_rwnd=max_rwnd, bot_cfg=cfg or BotConfig(), log_dir=None, bot_delay=0.0)
     c = Session("client", cconn, log_dir=None)
     return s, c
 
@@ -64,6 +64,19 @@ class TwoPlayer(unittest.TestCase):
         self.assertTrue(c.sync_ok)
         # B tries to act when it is not its turn -> refused locally
         self.assertIsNotNone(c.act(P(40, 30, 100, 5)))
+        s.close()
+        c.close()
+
+    def test_custom_max_rwnd_synced_to_client(self):
+        s, c = make_pair(mode="auto", first="B", max_rwnd=250, port=PORT + 3)
+        pump(s, c, until=lambda: c.engine is not None)
+        self.assertEqual(c.max_rwnd, 250)
+        self.assertEqual(c.engine.max_rwnd, 250)
+        self.assertIsNone(c.act(P(0, 0, 250, 150)))
+        pump(s, c, until=lambda: c.engine.event_count == 2)
+        self.assertTrue(c.sync_ok)
+        self.assertEqual(c.engine.timeline[1].pkt["rwnd"], 250)
+        self.assertIsNone(c.engine.bad)
         s.close()
         c.close()
 

@@ -93,9 +93,14 @@ class BadPacket:
 
 
 class Engine:
-    def __init__(self, first: str = "A"):
+    def __init__(self, first: str = "A", max_rwnd: int = MAX_RWND):
         self.first = first
-        self.state = ProtoState(sides={"A": SideState(), "B": SideState()}, turn=first)
+        self.max_rwnd = max(1, int(max_rwnd))
+        self.state = ProtoState(
+            sides={"A": SideState(peer_rwnd=self.max_rwnd, adv_rwnd=self.max_rwnd),
+                   "B": SideState(peer_rwnd=self.max_rwnd, adv_rwnd=self.max_rwnd)},
+            turn=first,
+        )
         self.score = {"A": 0, "B": 0}
         self.bad: Optional[BadPacket] = None
         self.timeline: List[TimelineEntry] = []
@@ -160,8 +165,8 @@ class Engine:
         if p.length < 1:
             r.append("length must be at least 1 (got %d)" % p.length)
         # R2 rwnd range
-        if p.rwnd < 0 or p.rwnd > MAX_RWND:
-            r.append("rwnd must be between 0 and %d (got %d)" % (MAX_RWND, p.rwnd))
+        if p.rwnd < 0 or p.rwnd > self.max_rwnd:
+            r.append("rwnd must be between 0 and %d (got %d)" % (self.max_rwnd, p.rwnd))
         # R3 sequence number (Go-Back-N sender)
         if p.seq != s.snd_nxt:
             if s.retransmit_due:
@@ -199,7 +204,7 @@ class Engine:
                     r.append("invalid ack=%d (does not match cumulative in-order data)" % p.ack)
         # R5 rwnd may shrink only by the data just received
         mn = self.min_rwnd(side, st)
-        if 0 <= p.rwnd <= MAX_RWND and p.rwnd < mn:
+        if 0 <= p.rwnd <= self.max_rwnd and p.rwnd < mn:
             received = sum(max(0, ln) for _, ln in s.pending_rx)
             if detailed:
                 r.append("rwnd may shrink only by the data just received: last rwnd=%d, "
@@ -366,6 +371,7 @@ class Engine:
     def checksum(self) -> str:
         """Compact fingerprint used to verify that both programs agree."""
         data = {"score": self.score, "turn": self.state.turn, "duty": self.state.duty,
+                "max_rwnd": self.max_rwnd,
                 "sides": {k: asdict(v) for k, v in self.state.sides.items()},
                 "bad": None if self.bad is None else self.bad.sender, "n": self.event_count}
         return hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()[:10]

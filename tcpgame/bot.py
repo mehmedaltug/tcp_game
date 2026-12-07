@@ -17,7 +17,7 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 
-from .engine import Engine, Packet, MAX_RWND
+from .engine import Engine, Packet
 
 
 @dataclass
@@ -65,13 +65,13 @@ class Bot:
             ack = opts[0]                                     # pretend the packet was lost
         lo = eng.min_rwnd(me)
         if eng.duty:                                          # I closed my window: reopen it
-            rwnd = MAX_RWND
+            rwnd = eng.max_rwnd
         elif self.cfg.send_impossible or self.cfg.pretend_loss:
             # "normal play": a slightly varying buffer, sometimes even a closed window
             r = self.rng.random()
-            rwnd = MAX_RWND if r < 0.6 else (lo if r < 0.7 else self.rng.randint(lo, MAX_RWND))
+            rwnd = eng.max_rwnd if r < 0.6 else (lo if r < 0.7 else self.rng.randint(lo, eng.max_rwnd))
         else:
-            rwnd = MAX_RWND                                   # application reads data at once
+            rwnd = eng.max_rwnd                               # application reads data at once
         usable = eng.usable_window(me)
         length = max(1, min(self.cfg.data_len, usable))
         return Packet(seq, ack, rwnd, length)
@@ -82,7 +82,7 @@ class Bot:
             lambda p: Packet(p.seq + self.rng.randint(3, 15), p.ack, p.rwnd, p.length),
             lambda p: Packet(p.seq, p.ack + self.rng.randint(1, 15), p.rwnd, p.length),
             lambda p: Packet(p.seq, p.ack, -self.rng.randint(1, 100), p.length),
-            lambda p: Packet(p.seq, p.ack, MAX_RWND + self.rng.randint(1, 100), p.length),
+            lambda p: Packet(p.seq, p.ack, eng.max_rwnd + self.rng.randint(1, 100), p.length),
             lambda p: Packet(p.seq, p.ack, max(1, eng.min_rwnd(me) - self.rng.randint(1, 10)), p.length),
             lambda p: Packet(p.seq, p.ack, p.rwnd, 0),
             lambda p: Packet(p.seq, p.ack, p.rwnd, eng.usable_window(me) + self.rng.randint(1, 10)),
