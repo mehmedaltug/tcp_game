@@ -1,0 +1,2 @@
+matplotlib>=3.5   # only needed for 'Save log + graph' (PNG export)
+pygame>=2.5       # game interface and live packet timeline

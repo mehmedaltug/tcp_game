@@ -1,0 +1,161 @@
+"""Unit tests for the game engine.  Run:  python -m unittest discover tests"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from tcpgame.engine import Engine, Packet  # noqa: E402
+
+
+def pkt(side, seq, ack, rwnd, ln):
+    return {"kind": "PKT", "side": side, "seq": seq, "ack": ack, "rwnd": rwnd, "len": ln}
+
+
+def err(side):
+    return {"kind": "ERROR", "side": side}
+
+
+class DocumentExample(unittest.TestCase):
+    """The 10-packet example of the project document (dup ACKs + Go-Back-N)."""
+
+    ROWS = [("A", 0, 0, 100, 10), ("B", 0, 10, 100, 20), ("A", 10, 20, 100, 10),
+            ("B", 20, 10, 100, 5), ("A", 20, 25, 100, 10), ("B", 25, 10, 100, 5),
+            ("A", 30, 30, 100, 10), ("B", 30, 10, 100, 5), ("A", 10, 35, 100, 10),
+            ("B", 35, 20, 100, 5)]
+
+    def test_all_valid_and_go_back(self):
+        e = Engine("A")
+        for row in self.ROWS:
+            self.assertEqual(e.check_packet(row[0], Packet(*row[1:])), [], row)
+            self.assertEqual(e.apply(pkt(*row)), [])
+            self.assertIsNone(e.bad)
+        # after packet 10 A must continue the go-back sweep with bytes 20-29
+        self.assertEqual(e.state.sides["A"].snd_nxt, 20)
+        self.assertEqual(e.score, {"A": 0, "B": 0})
+        e.apply(pkt("A", 20, 40, 100, 10))
+        self.assertIsNone(e.bad)
+
+    def test_retransmit_not_earlier(self):
+        e = Engine("A")
+        for row in self.ROWS[:6]:          # only 2 duplicates so far
+            e.apply(pkt(*row))
+        self.assertTrue(e.check_packet("A", Packet(10, 30, 100, 10)))   # too early
+        self.assertFalse(e.check_packet("A", Packet(30, 30, 100, 10)))  # new data is fine
+
+    def test_retransmit_not_later(self):
+        e = Engine("A")
+        for row in self.ROWS[:8]:          # 3rd duplicate received
+            e.apply(pkt(*row))
+        self.assertTrue(e.check_packet("A", Packet(40, 35, 100, 10)))   # too late
+        self.assertFalse(e.check_packet("A", Packet(10, 35, 100, 10)))
+
+    def test_receiver_cannot_ack_out_of_order(self):
+        e = Engine("A")
+        for row in self.ROWS[:5]:
+            e.apply(pkt(*row))
+        # B lost 10-19, so after receiving 20-29 the ack must stay 10
+        self.assertTrue(e.check_packet("B", Packet(25, 30, 100, 5)))
+        self.assertFalse(e.check_packet("B", Packet(25, 10, 100, 5)))
+
+
+class Scoring(unittest.TestCase):
+    def start(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 10))
+        e.apply(pkt("B", 0, 10, 100, 20))
+        return e
+
+    def test_slide_scenario1(self):
+        e = self.start()
+        e.apply(pkt("A", 10, 20, 50, 10))       # rwnd 50 < 80 -> impossible
+        self.assertIsNotNone(e.bad)
+        msgs = e.apply(err("B"))
+        self.assertEqual(e.score, {"A": 0, "B": 1})
+        self.assertIn("Scenario 1", msgs[0])
+        self.assertEqual(e.turn, "A")           # A sends again from the last valid state
+        self.assertEqual(e.check_packet("A", Packet(10, 20, 80, 10)), [])
+
+    def test_scenario2(self):
+        e = self.start()
+        e.apply(pkt("A", 10, 20, 50, 10))
+        e.apply(pkt("B", 20, 20, 100, 10))      # B misses it
+        e.apply(err("A"))
+        self.assertEqual(e.score, {"A": 1, "B": 0})
+        self.assertEqual(e.turn, "A")
+        self.assertTrue(all(x.cancelled for x in e.timeline[2:4]))
+
+    def test_scenario3(self):
+        e = self.start()
+        e.apply(pkt("A", 10, 20, 50, 10))
+        e.apply(pkt("B", 20, 20, 100, 10))
+        msgs = e.apply(pkt("A", 20, 30, 100, 10))
+        self.assertIn("Scenario 3", msgs[0])
+        self.assertEqual(e.score, {"A": -1, "B": -1})
+        self.assertEqual(e.turn, "A")
+        self.assertEqual(e.state.sides["A"].snd_nxt, 10)
+
+    def test_wrong_error(self):
+        e = self.start()
+        msgs = e.apply(err("A"))
+        self.assertIn("Wrong ERROR", msgs[0])
+        self.assertEqual(e.score, {"A": -1, "B": 0})
+        self.assertEqual(e.turn, "A")           # A must now send a proper packet
+
+    def test_timeout(self):
+        e = self.start()
+        e.apply({"kind": "TIMEOUT", "side": "A"})
+        self.assertEqual(e.score["A"], -1)
+
+
+class FlowControl(unittest.TestCase):
+    def test_rwnd_shrink_rule(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 10))
+        self.assertTrue(e.check_packet("B", Packet(0, 10, 89, 5)))
+        self.assertFalse(e.check_packet("B", Packet(0, 10, 90, 5)))
+        self.assertTrue(e.check_packet("B", Packet(0, 10, 101, 5)))
+        self.assertTrue(e.check_packet("B", Packet(0, 10, -1000, 5)))
+        self.assertTrue(e.check_packet("B", Packet(0, 10, 100, 0)))
+
+    def test_window_respected(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 60))
+        e.apply(pkt("B", 0, 60, 40, 5))          # B: 100-60 = 40 is the minimum
+        self.assertTrue(e.check_packet("A", Packet(60, 5, 100, 41)))   # 60+41 > 60+40
+        self.assertFalse(e.check_packet("A", Packet(60, 5, 100, 40)))
+
+    def test_zero_window(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 60))
+        e.apply(pkt("B", 0, 60, 40, 5))
+        e.apply(pkt("A", 60, 5, 100, 40))
+        e.apply(pkt("B", 5, 100, 0, 5))          # B closes its window
+        self.assertEqual(e.turn, "B")            # B must send again (A cannot send)
+        self.assertTrue(e.duty)
+        self.assertTrue(e.can_act("A"))          # A may still send ERROR / a packet
+        # A sending data now is impossible
+        self.assertTrue(e.check_packet("A", Packet(100, 10, 100, 1)))
+        # timeout -> the side that advertised rwnd=0 is penalised
+        e.apply({"kind": "TIMEOUT", "side": e.turn})
+        self.assertEqual(e.score, {"A": 0, "B": -1})
+        # B reopens the window: valid, and the turn passes to A
+        self.assertEqual(e.check_packet("B", Packet(10, 100, 50, 5)), [])
+        e.apply(pkt("B", 10, 100, 50, 5))
+        self.assertEqual(e.turn, "A")
+        self.assertFalse(e.duty)
+
+    def test_sending_into_zero_window_is_caught(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 60))
+        e.apply(pkt("B", 0, 60, 40, 5))
+        e.apply(pkt("A", 60, 5, 100, 40))
+        e.apply(pkt("B", 5, 100, 0, 5))
+        e.apply(pkt("A", 100, 10, 100, 10))      # A ignores rwnd=0
+        self.assertIsNotNone(e.bad)
+        e.apply(err("B"))
+        self.assertEqual(e.score, {"A": 0, "B": 1})
+        self.assertEqual(e.turn, "B")            # back to: B must reopen the window
+
+
+if __name__ == "__main__":
+    unittest.main()

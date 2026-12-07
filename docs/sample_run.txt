@@ -1,0 +1,45 @@
+TCP Game - sample run covering the six graded cases (two-player mode, A sends first)
+
+#    case                event                                note
+----------------------------------------------------------------------------------------------------
+     1 Normal exchange   #1  A -> B   seq=0 ack=0 rwnd=100 len=10 A sends bytes 0-9
+     1 Normal exchange   #2  B -> A   seq=0 ack=10 rwnd=100 len=20 B acks 0-9, sends 0-19
+     1 Normal exchange   #3  A -> B   seq=10 ack=20 rwnd=100 len=10 A acks 0-19, sends 10-19
+     2 Duplicate ACKs    #4  B -> A   seq=20 ack=10 rwnd=100 len=5 B pretends 10-19 was lost (dup #1)
+     2 Duplicate ACKs    #5  A -> B   seq=20 ack=25 rwnd=100 len=10 A continues with new data
+     2 Duplicate ACKs    #6  B -> A   seq=25 ack=10 rwnd=100 len=5 out of order for B (dup #2)
+     2 Duplicate ACKs    #7  A -> B   seq=30 ack=30 rwnd=100 len=10 A continues with new data
+     2 Duplicate ACKs    #8  B -> A   seq=30 ack=10 rwnd=100 len=5 dup #3 -> A must go back now
+     3 Go-Back-N         #9  A -> B   seq=10 ack=35 rwnd=100 len=10 A retransmits 10-19
+     3 Go-Back-N         #10  B -> A   seq=35 ack=20 rwnd=100 len=5 B accepts, ack 20
+     3 Go-Back-N         #11  A -> B   seq=20 ack=40 rwnd=100 len=10 A resends 20-29 (Go-Back-N)
+     3 Go-Back-N         #12  B -> A   seq=40 ack=30 rwnd=100 len=5 ack 30
+     3 Go-Back-N         #13  A -> B   seq=30 ack=45 rwnd=100 len=10 A resends 30-39
+     3 Go-Back-N         #14  B -> A   seq=45 ack=40 rwnd=100 len=5 ack 40: everything recovered
+     4 Flow control      #15  A -> B   seq=40 ack=50 rwnd=100 len=60 A sends 60 bytes
+     4 Flow control      #16  B -> A   seq=50 ack=100 rwnd=40 len=5 B advertises a small window: 100-60 = 40
+     4 Flow control      #17  A -> B   seq=100 ack=55 rwnd=100 len=40 A fills the window exactly
+     4 Flow control      #18  B -> A   seq=55 ack=140 rwnd=0 len=5 B advertises rwnd = 0: B must send again
+     4 Flow control      #19  B timed out (Rule 3)            B does not reopen in time: B -1
+     >> B did not send in time (Rule 3): B -1.  Score A 0 : -1 B
+     4 Flow control      #20  B -> A   seq=60 ack=140 rwnd=50 len=5 B reopens its window (rwnd 50)
+     4 Flow control      #21  A -> B   seq=140 ack=65 rwnd=100 len=10 A may send again
+     5 Declaring ERROR   #22  B -> A   seq=65 ack=150 rwnd=30 len=5 rwnd 30 < 50-10 = 40
+     5 Declaring ERROR   #23  A -> B   ERROR                  Scenario 1: A catches it, A +1
+     >> Scenario 1: A caught B's impossible packet. A +1. Packet #22 was impossible: rwnd may shrink only by the data just received: last rwnd=50, received 10 bytes, so rwnd >= 40 (got 30). Events #22-#23 are cancelled; back to the last valid state, B sends again.  Score A 1 : -1 B
+     5 Declaring ERROR   #24  B -> A   seq=65 ack=150 rwnd=90 len=5 B sends again from the last valid state
+     5 Declaring ERROR   #25  A -> B   ERROR (wrong)          wrong ERROR: A -1, game continues
+     >> Wrong ERROR: no impossible packet was sent. A -1. The ERROR is void; A must now send a proper packet.  Score A 0 : -1 B
+     5 Declaring ERROR   #26  A -> B   seq=150 ack=70 rwnd=100 len=10 A sends a proper packet
+     6 Missed error      #27  B -> A   seq=80 ack=160 rwnd=100 len=5 seq jumps: expected 70
+     6 Missed error      #28  A -> B   seq=160 ack=85 rwnd=100 len=10 A does not notice
+     6 Missed error      #29  B -> A   ERROR                  Scenario 2: B reports its own trap, B +1
+     >> Scenario 2: A missed the impossible packet and B reported it. B +1. Packet #27 was impossible: seq=80 skips data: the next byte to send is 70. Events #27-#29 are cancelled; back to the last valid state, B sends again.  Score A 0 : 0 B
+     6 Missed error      #30  B -> A   seq=70 ack=160 rwnd=100 len=5 B sends again from the last valid state
+     6 Missed error      #31  A -> B   seq=170 ack=75 rwnd=100 len=10 seq jumps: expected 160
+     6 Missed error      #32  B -> A   seq=75 ack=180 rwnd=100 len=5 B does not notice
+     6 Missed error      #33  A -> B   seq=180 ack=80 rwnd=100 len=10 A continues too: Scenario 3, both -1
+     >> Scenario 3: nobody noticed A's impossible packet. Both players -1. Packet #31 was impossible: seq=170 skips data: the next byte to send is 160. Events #31-#33 are cancelled; back to the last valid state, A sends again.  Score A -1 : -1 B
+     6 Missed error      #34  A -> B   seq=160 ack=75 rwnd=100 len=10 A sends again from the last valid state
+
+Final score: A -1 : -1 B
