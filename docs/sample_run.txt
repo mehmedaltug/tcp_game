@@ -26,7 +26,7 @@ TCP Game - sample run covering the six graded cases (two-player mode, A sends fi
      4 Flow control      #21  A -> B   seq=140 ack=65 rwnd=100 len=10 A may send again
      5 Declaring ERROR   #22  B -> A   seq=65 ack=150 rwnd=30 len=5 rwnd 30 < 50-10 = 40
      5 Declaring ERROR   #23  A -> B   ERROR                  Scenario 1: A catches it, A +1
-     >> Scenario 1: A caught B's impossible packet. A +1. Packet #22 was impossible: rwnd may shrink only by the data just received: last rwnd=50, received 10 bytes, so rwnd >= 40 (got 30). Events #22-#23 are cancelled; back to the last valid state, B sends again.  Score A 1 : -1 B
+     >> Scenario 1: A caught B's impossible packet. A +1. Packet #22 was impossible: rwnd=30 shrank more than received data (10 B) allows. Events #22-#23 are cancelled; back to the last valid state, B sends again.  Score A 1 : -1 B
      5 Declaring ERROR   #24  B -> A   seq=65 ack=150 rwnd=90 len=5 B sends again from the last valid state
      5 Declaring ERROR   #25  A -> B   ERROR (wrong)          wrong ERROR: A -1, game continues
      >> Wrong ERROR: no impossible packet was sent. A -1. The ERROR is void; A must now send a proper packet.  Score A 0 : -1 B
@@ -34,12 +34,12 @@ TCP Game - sample run covering the six graded cases (two-player mode, A sends fi
      6 Missed error      #27  B -> A   seq=80 ack=160 rwnd=100 len=5 seq jumps: expected 70
      6 Missed error      #28  A -> B   seq=160 ack=85 rwnd=100 len=10 A does not notice
      6 Missed error      #29  B -> A   ERROR                  Scenario 2: B reports its own trap, B +1
-     >> Scenario 2: A missed the impossible packet and B reported it. B +1. Packet #27 was impossible: seq=80 skips data: the next byte to send is 70. Events #27-#29 are cancelled; back to the last valid state, B sends again.  Score A 0 : 0 B
+     >> Scenario 2: A missed the impossible packet and B reported it. B +1. Packet #27 was impossible: seq=80 skips unsent data. Events #27-#29 are cancelled; back to the last valid state, B sends again.  Score A 0 : 0 B
      6 Missed error      #30  B -> A   seq=70 ack=160 rwnd=100 len=5 B sends again from the last valid state
      6 Missed error      #31  A -> B   seq=170 ack=75 rwnd=100 len=10 seq jumps: expected 160
      6 Missed error      #32  B -> A   seq=75 ack=180 rwnd=100 len=5 B does not notice
      6 Missed error      #33  A -> B   seq=180 ack=80 rwnd=100 len=10 A continues too: Scenario 3, both -1
-     >> Scenario 3: nobody noticed A's impossible packet. Both players -1. Packet #31 was impossible: seq=170 skips data: the next byte to send is 160. Events #31-#33 are cancelled; back to the last valid state, A sends again.  Score A -1 : -1 B
+     >> Scenario 3: nobody noticed A's impossible packet. Both players -1. Packet #31 was impossible: seq=170 skips unsent data. Events #31-#33 are cancelled; back to the last valid state, A sends again.  Score A -1 : -1 B
      6 Missed error      #34  A -> B   seq=160 ack=75 rwnd=100 len=10 A sends again from the last valid state
 
 Final score: A -1 : -1 B

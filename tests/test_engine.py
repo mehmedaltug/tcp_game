@@ -157,5 +157,41 @@ class FlowControl(unittest.TestCase):
         self.assertEqual(e.turn, "B")            # back to: B must reopen the window
 
 
+class TurnAndErrorMessages(unittest.TestCase):
+    def test_error_messages_do_not_reveal_next_byte_to_send(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 10))
+        e.apply(pkt("B", 0, 10, 100, 20))
+        e.apply(pkt("A", 25, 20, 100, 10))       # impossible: skips data
+        msgs = e.apply(err("B"))
+        result_entries = [t for t in e.timeline if t.kind == "RESULT"]
+        self.assertEqual(len(result_entries), 1)
+        banner = result_entries[0].text.lower()
+        self.assertNotIn("next byte to send", banner)
+        self.assertNotIn("expected seq", banner)
+        self.assertNotIn("next byte to send", msgs[0].lower())
+        # detailed mode still retains exact expected values for --debug logs
+        detailed = e.check_packet("A", Packet(25, 20, 100, 10), detailed=True)
+        self.assertTrue(any("expected seq=10" in r for r in detailed))
+
+    def test_turn_returns_to_sender_after_missed_impossible_skewed_seq(self):
+        e = Engine("A")
+        e.apply(pkt("A", 100, 100, 600, 100))    # impossible packet with huge seq
+        self.assertEqual(e.turn, "B")
+        e.apply(pkt("B", 31, 31, 31, 31))        # B misses it with positive rwnd
+        # Must hand turn back to A so Scenario 2 / Scenario 3 can resolve
+        self.assertEqual(e.turn, "A")
+        self.assertFalse(e.duty)
+        e.apply(err("A"))
+        self.assertEqual(e.score, {"A": 1, "B": 0})
+        self.assertEqual(e.turn, "A")
+
+    def test_negative_rwnd_gives_turn_to_receiver(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, -50, 10))
+        self.assertEqual(e.turn, "B")
+        self.assertFalse(e.duty)
+
+
 if __name__ == "__main__":
     unittest.main()

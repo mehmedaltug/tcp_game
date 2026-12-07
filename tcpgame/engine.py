@@ -142,9 +142,15 @@ class Engine:
         return s.snd_una + s.peer_rwnd - s.snd_nxt
 
     # --------------------------------------------------------- validity checks
-    def check_packet(self, side: str, p: Packet, st: Optional[ProtoState] = None) -> List[str]:
+    def check_packet(self, side: str, p: Packet, st: Optional[ProtoState] = None,
+                     detailed: bool = False) -> List[str]:
         """Return the list of reasons why packet p from `side` is impossible
-        (empty list = the packet is possible / valid)."""
+        (empty list = the packet is possible / valid).
+
+        When `detailed` is False (default, used for player-facing messages and the
+        timeline graph), reasons name the violated TCP rule without coaching the
+        player on which exact byte/ack/rwnd value to send next.
+        """
         st = st or self.state
         s = st.sides[side]
         peer = other(side)
@@ -159,39 +165,60 @@ class Engine:
         # R3 sequence number (Go-Back-N sender)
         if p.seq != s.snd_nxt:
             if s.retransmit_due:
-                r.append("3 duplicate ACKs (ack=%d) were received: the next packet must "
-                         "retransmit seq=%d (Go-Back-N / fast retransmit), got seq=%d"
-                         % (s.snd_una, s.snd_nxt, p.seq))
+                if detailed:
+                    r.append("3 duplicate ACKs (ack=%d) were received: the next packet must "
+                             "retransmit seq=%d (Go-Back-N / fast retransmit), got seq=%d"
+                             % (s.snd_una, s.snd_nxt, p.seq))
+                else:
+                    r.append("fast retransmit required after 3 duplicate ACKs (got seq=%d)" % p.seq)
             elif p.seq < s.snd_nxt:
-                r.append("seq=%d goes back without three duplicate ACKs; there is no "
-                         "retransmission timeout, expected seq=%d" % (p.seq, s.snd_nxt))
+                if detailed:
+                    r.append("seq=%d goes back without three duplicate ACKs; there is no "
+                             "retransmission timeout, expected seq=%d" % (p.seq, s.snd_nxt))
+                else:
+                    r.append("seq=%d goes back without 3 duplicate ACKs" % p.seq)
             else:
-                r.append("seq=%d skips data: the next byte to send is %d" % (p.seq, s.snd_nxt))
+                if detailed:
+                    r.append("seq=%d skips data: expected seq=%d" % (p.seq, s.snd_nxt))
+                else:
+                    r.append("seq=%d skips unsent data" % p.seq)
         # R4 acknowledgment number (cumulative ACK, Go-Back-N receiver)
         opts = self.ack_options(side, st)
         if p.ack not in opts:
-            if len(opts) == 1:
-                r.append("ack must be %d (nothing new arrived in order), got %d" % (opts[0], p.ack))
+            if detailed:
+                if len(opts) == 1:
+                    r.append("ack must be %d (nothing new arrived in order), got %d" % (opts[0], p.ack))
+                else:
+                    r.append("ack must be one of %s (repeat last ack = pretend loss, or "
+                             "acknowledge in-order data), got %d"
+                             % (", ".join(str(o) for o in opts), p.ack))
             else:
-                r.append("ack must be one of %s (repeat last ack = pretend loss, or "
-                         "acknowledge in-order data), got %d"
-                         % (", ".join(str(o) for o in opts), p.ack))
+                if len(opts) == 1:
+                    r.append("invalid ack=%d (no new in-order data to acknowledge)" % p.ack)
+                else:
+                    r.append("invalid ack=%d (does not match cumulative in-order data)" % p.ack)
         # R5 rwnd may shrink only by the data just received
         mn = self.min_rwnd(side, st)
         if 0 <= p.rwnd <= MAX_RWND and p.rwnd < mn:
             received = sum(max(0, ln) for _, ln in s.pending_rx)
-            r.append("rwnd may shrink only by the data just received: last rwnd=%d, "
-                     "received %d bytes, so rwnd >= %d (got %d)"
-                     % (s.adv_rwnd, received, mn, p.rwnd))
+            if detailed:
+                r.append("rwnd may shrink only by the data just received: last rwnd=%d, "
+                         "received %d bytes, so rwnd >= %d (got %d)"
+                         % (s.adv_rwnd, received, mn, p.rwnd))
+            else:
+                r.append("rwnd=%d shrank more than received data (%d B) allows"
+                         % (p.rwnd, received))
         # R6 flow control: data must fit into the peer's advertised window
         right_edge = s.snd_una + s.peer_rwnd
         if p.length >= 1 and p.seq + p.length > right_edge:
             if s.peer_rwnd == 0:
                 r.append("%s advertised rwnd=0: no data may be sent until the window opens"
                          % peer)
-            else:
+            elif detailed:
                 r.append("flow control: bytes %d..%d exceed %s's window (ack %d + rwnd %d = %d)"
                          % (p.seq, p.seq + p.length - 1, peer, s.snd_una, s.peer_rwnd, right_edge))
+            else:
+                r.append("flow control: packet exceeds %s's advertised window" % peer)
         return r
 
     # ------------------------------------------------------- state transitions
@@ -225,9 +252,11 @@ class Engine:
 
         # whose turn is it now?  Normally the receiver.  If the receiver cannot send
         # even one byte (closed window, e.g. rwnd = 0), the sender must send again.
+        # A negative rwnd is always an impossible packet, not a real closed window,
+        # so hand the turn to the receiver so they can inspect and report it.
         rcv_side = other(side)
         usable = r.snd_una + r.peer_rwnd - r.snd_nxt
-        if usable >= 1:
+        if p.rwnd < 0 or usable >= 1:
             st.turn, st.duty = rcv_side, False
         else:
             st.turn, st.duty = side, True
@@ -278,8 +307,9 @@ class Engine:
 
         if self.bad is None:
             reasons = self.check_packet(side, p)
+            detailed = self.check_packet(side, p, detailed=True) if reasons else []
             self.debug_log.append("#%d %s->%s %s : %s" % (n, side, other(side), p,
-                                  "VALID" if not reasons else "IMPOSSIBLE: " + "; ".join(reasons)))
+                                  "VALID" if not detailed else "IMPOSSIBLE: " + "; ".join(detailed)))
             if reasons:
                 self.bad = BadPacket(side, len(self.timeline) - 1, self.state.copy(), reasons)
             self._apply_packet(self.state, side, p)
@@ -291,6 +321,12 @@ class Engine:
         if side != b.sender:
             b.responded = True              # the receiver answered normally: it missed the error
             self._apply_packet(self.state, side, p)
+            # If the earlier impossible packet skewed snd_nxt so far that `usable < 1`
+            # despite a positive rwnd, do not trap the turn on the receiver: hand the
+            # turn back to b.sender so Scenario 2 or Scenario 3 can resolve.
+            if p.rwnd > 0 and self.state.turn != b.sender:
+                self.state.turn = b.sender
+                self.state.duty = False
         elif b.responded:
             # Scenario 3: the sender also continues normally -> nobody noticed
             self.score["A"] -= 1

@@ -83,7 +83,7 @@ class Bot:
             lambda p: Packet(p.seq, p.ack + self.rng.randint(1, 15), p.rwnd, p.length),
             lambda p: Packet(p.seq, p.ack, -self.rng.randint(1, 100), p.length),
             lambda p: Packet(p.seq, p.ack, MAX_RWND + self.rng.randint(1, 100), p.length),
-            lambda p: Packet(p.seq, p.ack, eng.min_rwnd(me) - self.rng.randint(1, 10), p.length),
+            lambda p: Packet(p.seq, p.ack, max(1, eng.min_rwnd(me) - self.rng.randint(1, 10)), p.length),
             lambda p: Packet(p.seq, p.ack, p.rwnd, 0),
             lambda p: Packet(p.seq, p.ack, p.rwnd, eng.usable_window(me) + self.rng.randint(1, 10)),
             lambda p: Packet(max(0, p.seq - self.rng.randint(1, 10)), p.ack, p.rwnd, p.length),

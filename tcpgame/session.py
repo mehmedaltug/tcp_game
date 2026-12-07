@@ -59,6 +59,9 @@ class Session:
         self.engine: Optional[Engine] = Engine(first) if role == "server" else None
         self.bot = Bot("A", self.bot_cfg) if (role == "server" and mode == "auto") else None
         self.awaiting = False                  # client: action sent, waiting for answer
+        self._action_seq = 0
+        self._awaiting_id: Optional[int] = None
+        self._shown = 0
         self.started = role == "server"
         self.closed = False
         self.deadline: Optional[float] = None
@@ -103,7 +106,7 @@ class Session:
         self.bot_ready_at = now + self.bot_delay
 
     def time_left(self) -> Optional[float]:
-        if self.time_limit <= 0 or not self.started:
+        if self.time_limit <= 0 or not self.started or self.closed:
             return None
         return max(0.0, self.time_limit - (time.monotonic() - self.last_event_at))
 
@@ -126,15 +129,21 @@ class Session:
         if self.role == "server":
             self._commit(ev)
         else:
+            self._action_seq += 1
+            self._awaiting_id = self._action_seq
             self.awaiting = True
-            self.conn.send({"type": "ACTION", "base": self.engine.event_count, "ev": ev})
+            self.conn.send({"type": "ACTION", "base": self.engine.event_count,
+                            "action_id": self._awaiting_id, "ev": ev})
         return None
 
-    def _commit(self, ev: dict) -> None:
+    def _commit(self, ev: dict, action_id: Optional[int] = None) -> None:
         """Server only: give the event its number, apply it, send it to the client."""
         msgs = self.engine.apply(ev)
-        self.conn.send({"type": "EVENT", "n": self.engine.event_count, "ev": ev,
-                        "score": self.engine.score, "check": self.engine.checksum()})
+        payload = {"type": "EVENT", "n": self.engine.event_count, "ev": ev,
+                   "score": self.engine.score, "check": self.engine.checksum()}
+        if action_id is not None:
+            payload["action_id"] = action_id
+        self.conn.send(payload)
         self._reset_timer()
         self._after_event(msgs)
 
@@ -145,8 +154,6 @@ class Session:
             with open(self.debug_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(self.engine.debug_log) + "\n")
         self.on_event(entries, msgs)
-
-    _shown = 0
 
     def _new_entries(self):
         new = self.engine.timeline[self._shown:]
@@ -196,13 +203,23 @@ class Session:
             elif t == "ACTION":
                 ev = dict(msg.get("ev", {}))
                 ev["side"] = "B"
+                aid = msg.get("action_id")
+                reject_extra = {"action_id": aid} if aid is not None else {}
                 if msg.get("base") != self.engine.event_count:
                     self.conn.send({"type": "REJECT", "reason": "The other player acted first; "
-                                    "your action was not applied."})
+                                    "your action was not applied.", **reject_extra})
                 elif not self.engine.can_act("B") or ev.get("kind") not in ("PKT", "ERROR"):
-                    self.conn.send({"type": "REJECT", "reason": "It is not your turn."})
+                    self.conn.send({"type": "REJECT", "reason": "It is not your turn.", **reject_extra})
+                elif ev.get("kind") == "PKT":
+                    try:
+                        for k in ("seq", "ack", "rwnd", "len"):
+                            ev[k] = int(ev[k])
+                    except (KeyError, TypeError, ValueError):
+                        self.conn.send({"type": "REJECT", "reason": "Malformed packet fields.", **reject_extra})
+                    else:
+                        self._commit(ev, action_id=aid)
                 else:
-                    self._commit(ev)
+                    self._commit(ev, action_id=aid)
             return
         # ---- client
         if t == "WELCOME":
@@ -218,8 +235,14 @@ class Session:
             self.on_start()
         elif t == "EVENT":
             ev = msg["ev"]
-            if ev.get("side") == self.side:
+            aid = msg.get("action_id")
+            if aid is not None:
+                if aid == self._awaiting_id:
+                    self.awaiting = False
+                    self._awaiting_id = None
+            elif ev.get("side") == self.side and ev.get("kind") != "TIMEOUT":
                 self.awaiting = False
+                self._awaiting_id = None
             msgs = self.engine.apply(ev)
             self.last_event_at = time.monotonic()
             if msg.get("n") != self.engine.event_count or msg.get("check") != self.engine.checksum():
@@ -228,7 +251,10 @@ class Session:
                             "(server score %s)." % msg.get("score"))
             self._after_event(msgs)
         elif t == "REJECT":
-            self.awaiting = False
+            aid = msg.get("action_id")
+            if aid is None or aid == self._awaiting_id:
+                self.awaiting = False
+                self._awaiting_id = None
             self.on_info(msg.get("reason", "Rejected."))
         elif t == "SETTINGS":
             self.time_limit = msg.get("time_limit", self.time_limit)
