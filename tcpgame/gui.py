@@ -46,6 +46,8 @@ class PygameApp:
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("trebuchetms", 17)
         self.small = pygame.font.SysFont("trebuchetms", 14)
+        self.packet_font = pygame.font.SysFont("trebuchetms", 16, bold=True)
+        self.result_font = pygame.font.SysFont("trebuchetms", 13, bold=True)
         self.bold = pygame.font.SysFont("trebuchetms", 20, bold=True)
         self.title_font = pygame.font.SysFont("georgia", 34, bold=True)
         self.debug = debug
@@ -64,6 +66,10 @@ class PygameApp:
         self.replace_on_input = False
         self.buttons = {}
         self.status = "Choose a role, then start the game."
+        self.save_feedback = False
+        self.toast_text = ""
+        self.toast_color = GREEN
+        self.toast_until = 0.0
         self.session = None
         self.listener = None
         self.accept_q = None
@@ -132,10 +138,10 @@ class PygameApp:
         if border:
             pygame.draw.rect(self.screen, border, rect, 1, border_radius=radius)
 
-    def _button(self, key, label, rect, action, selected=False, disabled=False, accent=False):
+    def _button(self, key, label, rect, action, selected=False, disabled=False, accent=False, success=False):
         rect = pygame.Rect(rect)
-        fill = (TEAL if accent else (INK if selected else PANEL))
-        fg = PANEL if selected or accent else INK
+        fill = GREEN if success else (TEAL if accent else (INK if selected else PANEL))
+        fg = PANEL if selected or accent or success else INK
         if disabled:
             fill, fg = (229, 231, 225), MUTED
         pygame.draw.rect(self.screen, fill, rect, border_radius=6)
@@ -279,7 +285,8 @@ class PygameApp:
             col = GOLD if line.startswith(">> ") else MUTED if line.startswith("-- ") else INK
             self._text(line[:47], log_rect.x + 8, log_rect.y + 7 + i * line_h, col, self.small)
         self.screen.set_clip(clip)
-        self._button("save", "SAVE GRAPH + LOG", (left.x + 20, left.bottom - 62, 190, 40), self._save)
+        self._button("save", "GRAPH SAVED" if self.save_feedback else "SAVE GRAPH + LOG",
+                 (left.x + 20, left.bottom - 62, 190, 40), self._save, success=self.save_feedback)
         self._button("back", "CLOSE", (left.right - 112, left.bottom - 62, 92, 40), self._close)
 
         title_y = right.y + 18
@@ -323,18 +330,57 @@ class PygameApp:
                     label += "  [impossible]"
                 if entry.get("cancelled"):
                     label += "  (cancelled)"
-                self._text(label, (xa + xb) // 2, y + 12, color, self.small, center=True)
+                self._draw_packet_label(label, (xa + xb) // 2, y - 8, color, xb - xa - 24)
             elif kind == "TIMEOUT":
                 x = xa if entry["side"] == "A" else xb
                 pygame.draw.circle(self.screen, RED, (x, y + 22), 8, 2)
                 self._text("#%d timeout -1" % entry["n"], x + (22 if x == xa else -22), y + 12,
                            RED, self.small, center=x != xa)
             else:
-                banner = pygame.Rect(xa + 18, y + 4, xb - xa - 36, 34)
+                banner = pygame.Rect(xa + 18, y + 2, xb - xa - 36, row - 4)
                 pygame.draw.rect(self.screen, (255, 247, 215), banner, border_radius=4)
                 pygame.draw.rect(self.screen, GOLD, banner, 1, border_radius=4)
-                self._text(entry.get("text", ""), banner.centerx, banner.centery, (107, 79, 0), self.small, center=True)
+                lines = self._wrap_lines(entry.get("text", ""), self.result_font, banner.w - 14, 3)
+                line_h = self.result_font.get_linesize()
+                first_y = banner.centery - (len(lines) * line_h) // 2 + line_h // 2
+                for line_i, line in enumerate(lines):
+                    self._text(line, banner.centerx, first_y + line_i * line_h,
+                               (107, 79, 0), self.result_font, center=True)
         self.screen.set_clip(old_clip)
+
+    def _wrap_lines(self, text, font, max_width, max_lines):
+        lines = []
+        current = ""
+        words = str(text).split()
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if font.size(candidate)[0] <= max_width:
+                current = candidate
+            elif len(lines) < max_lines - 1:
+                if current:
+                    lines.append(current)
+                current = word
+            else:
+                current = (current + " " + word).strip()
+                while current and font.size(current + "...")[0] > max_width:
+                    current = current[:-1]
+                lines.append(current.rstrip() + "...")
+                return lines
+        if current:
+            lines.append(current)
+        return lines[:max_lines]
+
+    def _draw_packet_label(self, text, center_x, center_y, color, max_width):
+        lines = self._wrap_lines(text, self.packet_font, max_width - 12, 2)
+        line_h = self.packet_font.get_linesize()
+        text_width = max(self.packet_font.size(line)[0] for line in lines)
+        plate = pygame.Rect(0, 0, text_width + 12, len(lines) * line_h + 6)
+        plate.center = (center_x, center_y)
+        pygame.draw.rect(self.screen, (250, 251, 248), plate, border_radius=4)
+        pygame.draw.rect(self.screen, (222, 226, 220), plate, 1, border_radius=4)
+        first_y = plate.centery - (len(lines) * line_h) // 2 + line_h // 2
+        for line_i, line in enumerate(lines):
+            self._text(line, plate.centerx, first_y + line_i * line_h, color, self.packet_font, center=True)
 
     def _arrow(self, start, end, color, dashed=False):
         if dashed:
@@ -443,6 +489,7 @@ class PygameApp:
         self.status = "Starting server..." if self.role == "server" else "Connecting to server..."
         self.state = "game"
         self.session = None
+        self.save_feedback = False
         self.log_lines = []
         self.packet_values = {"seq": "0", "ack": "0", "rwnd": "100", "len": "10"}
         if self.role == "server":
@@ -540,8 +587,11 @@ class PygameApp:
             names = ("A (server%s)" % (", machine" if self.session.mode == "auto" else ""), "B (client)")
             export_png(self.session.engine.timeline_dicts(), base + ".png", names)
             self.status = "Saved graph and log in logs/"
+            self.save_feedback = True
+            self._toast("Graph and log saved")
         except ImportError:
             self.status = "PNG export needs Matplotlib; JSON and text log saved."
+            self._toast("Log saved; PNG export needs Matplotlib", GOLD)
 
     def _close(self):
         if self.session:
@@ -558,6 +608,7 @@ class PygameApp:
         self.listener = None
         self.state = "launcher"
         self.status = "Game closed. Choose a role to start again."
+        self._toast("Game closed")
 
     def _mouse_down(self, pos):
         for key, (rect, action) in list(self.buttons.items()):
@@ -640,6 +691,21 @@ class PygameApp:
             self._draw_launcher()
         else:
             self._draw_game()
+        if time.monotonic() < self.toast_until:
+            self._draw_toast()
+
+    def _draw_toast(self):
+        w, _ = self.screen.get_size()
+        toast = self.small.render(self.toast_text, True, PANEL)
+        rect = pygame.Rect(0, 0, min(w - 32, toast.get_width() + 36), 38)
+        rect.midtop = (w // 2, 12)
+        pygame.draw.rect(self.screen, self.toast_color, rect, border_radius=6)
+        self.screen.blit(toast, toast.get_rect(center=rect.center))
+
+    def _toast(self, text, color=GREEN):
+        self.toast_text = text
+        self.toast_color = color
+        self.toast_until = time.monotonic() + 2.0
 
 
 def run(opts=None, debug=False):
