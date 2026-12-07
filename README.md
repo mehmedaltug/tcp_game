@@ -25,13 +25,14 @@ packets on purpose) and `--machine-pretend` (pretends that packets were lost). T
 also be toggled live in the server window.
 
 Other options: `--machine-len 10` (bytes per machine packet; 40 makes the rwnd demo shorter), `--port 5050`, `--first A|B` (who sends first), `--time-limit 60`
-(seconds, 0 = off; can be changed live in the server window), `--debug` (writes the
-hidden validity checks to `logs/checks_*.log`). `python main.py` with no arguments
-opens a start window where everything can be chosen with the mouse.
+(seconds, 0 = off; set when starting the server from the command line), `--debug`
+(writes hidden validity checks to `logs/checks_*.log`). `python main.py` with no
+arguments opens the role and mode selection screen.
 
 How to play: choose server or client on the start screen. The server sees its LAN
-IP to share; the client enters the server IP in four octet boxes. Type seq, ack,
-rwnd, len and press Enter / "Send packet", or press "Send ERROR". The packet
+IP to share; the client enters the server IP in four octet boxes. Player B enters
+their own seq, ack, and rwnd values, along with len, then presses Enter / "Send
+packet" or presses "Send ERROR". The packet
 exchange diagram updates in real time. "Save graph + log" writes PNG, JSON, and
 text files under `logs/`.
 
