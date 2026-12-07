@@ -252,15 +252,16 @@ class PygameApp:
         pygame.draw.rect(self.screen, timer_color, timer_rect, border_radius=6)
         self._text("TIME LEFT", timer_rect.x + 12, timer_rect.y + 7, (232, 241, 238), self.small)
         timer = "OFF" if left_time is None else "%d s" % int(left_time + .999)
-        self._text(timer, timer_rect.right - 14, timer_rect.centery + 3, PANEL, self.bold, center=True)
+        self._text(timer, timer_rect.x + 12, timer_rect.y + 25, PANEL, self.bold)
         self._text(turn[:52], left.x + 20, left.y + 220, TEAL, self.small)
 
-        state = self.session.engine.state
-        self._text("NEXT PACKET STATE", left.x + 20, left.y + 245, MUTED, self.small)
+        engine = self.session.engine
+        state = engine.bad.snapshot if engine.bad else engine.state
+        self._text("LAST GOOD STATE", left.x + 20, left.y + 245, MUTED, self.small)
         for i, side in enumerate(("A", "B")):
             side_state = state.sides[side]
-            summary = "%s  seq %d   ack %d   peer win %d" % (
-                side, side_state.snd_nxt, side_state.rcv_nxt, side_state.peer_rwnd)
+            summary = "%s sent %d | ACK %d | received %d" % (
+                side, side_state.snd_max, side_state.snd_una, side_state.rcv_nxt)
             self._text(summary, left.x + 20, left.y + 265 + i * 18, INK, self.small)
 
         form_y = left.y + 302
@@ -294,13 +295,20 @@ class PygameApp:
 
         log_y = form_y + (320 if self.role == "server" and self.session.mode == "auto" else
                           270 if self.role == "server" else 205)
-        self._text("RECENT EVENTS", left.x + 20, log_y, INK, self.small)
-        line_h = 17
-        shown = 5
+        log_top = left.y + log_y
+        self._text("EVENT LOG", left.x + 20, log_top, INK, self.small)
+        log_rect = pygame.Rect(left.x + 20, log_top + 22, left.w - 40,
+                               max(42, left.bottom - 72 - (log_top + 22)))
+        self._panel(log_rect, (248, 249, 246))
+        old_clip = self.screen.get_clip()
+        self.screen.set_clip(log_rect.inflate(-8, -8))
+        line_h = 18
+        shown = max(1, (log_rect.h - 10) // line_h)
         start = max(0, len(self.log_lines) - shown - self.log_scroll)
         for i, line in enumerate(self.log_lines[start:start + shown]):
             col = GOLD if line.startswith(">> ") else MUTED if line.startswith("-- ") else INK
-            self._text(line[:49], left.x + 20, log_y + 22 + i * line_h, col, self.small)
+            self._text(line[:49], log_rect.x + 8, log_rect.y + 6 + i * line_h, col, self.small)
+        self.screen.set_clip(old_clip)
         self._button("save", "GRAPH SAVED" if self.save_feedback else "SAVE GRAPH + LOG",
                  (left.x + 20, left.bottom - 62, 190, 40), self._save, success=self.save_feedback)
         self._button("back", "CLOSE", (left.right - 112, left.bottom - 62, 92, 40), self._close)
