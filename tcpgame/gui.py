@@ -67,6 +67,7 @@ class PygameApp:
         self.port_text = str(net.DEFAULT_PORT)
         self.mode = "two"
         self.first = "A"
+        self.limit_text = "60"
         self.machine_len = "10"
         self.machine_errors = False
         self.machine_pretend = False
@@ -94,6 +95,7 @@ class PygameApp:
             self.port_text = str(opts.get("port", net.DEFAULT_PORT))
             self.mode = opts.get("mode", "two")
             self.first = opts.get("first", "A")
+            self.limit_text = str(opts.get("time_limit", 60))
             self.machine_len = str(opts.get("machine_len", 10))
             self.machine_errors = opts.get("machine_errors", False)
             self.machine_pretend = opts.get("machine_pretend", False)
@@ -208,12 +210,16 @@ class PygameApp:
         self._text("First sender", x, y + 280, MUTED, self.small)
         self._button("first", "Player %s  (change)" % self.first, (x + 115, y + 273, 186, 36),
                      self._toggle_first, disabled=not server)
+        if server:
+            self._text("Time limit (seconds, 0 = off)", x, y + 335, MUTED, self.small)
+            self._field("limit", "", (x + 230, y + 327, 90, 38), self.limit_text,
+                        self.focus == "limit")
         if self.mode == "auto":
             self._button("machine_errors", "Impossible packets: %s" % ("ON" if self.machine_errors else "OFF"),
-                         (x, y + 335, 220, 36), lambda: self._toggle("machine_errors"),
+                         (x, y + 382, 220, 36), lambda: self._toggle("machine_errors"),
                          selected=self.machine_errors, disabled=not server)
             self._button("machine_pretend", "Pretend loss: %s" % ("ON" if self.machine_pretend else "OFF"),
-                         (x + 230, y + 335, 180, 36), lambda: self._toggle("machine_pretend"),
+                         (x + 230, y + 382, 180, 36), lambda: self._toggle("machine_pretend"),
                          selected=self.machine_pretend, disabled=not server)
         self._button("start", "START GAME", (x, panel.bottom - 72, 210, 46), self._start_from_form, accent=True)
         self._text(self.status, x + 230, panel.bottom - 65, MUTED, self.small)
@@ -484,16 +490,17 @@ class PygameApp:
     def _start_from_form(self):
         try:
             port = int(self.port_text)
+            limit = int(self.limit_text)
             host = ".".join(str(int(v)) for v in self.host_octets)
-            if not 1 <= port <= 65535:
+            if not 1 <= port <= 65535 or limit < 0:
                 raise ValueError
             if any(not 0 <= int(v) <= 255 for v in self.host_octets):
                 raise ValueError
         except ValueError:
-            self.status = "Enter a valid IP and port (1-65535)."
+            self.status = "Enter a valid IP, port, and time limit."
             return
         opts = dict(role=self.role, host=host, port=port, mode=self.mode, first=self.first,
-                time_limit=60, machine_errors=self.machine_errors,
+                    time_limit=limit, machine_errors=self.machine_errors,
                     machine_pretend=self.machine_pretend, machine_len=int(self.machine_len))
         self._start(opts)
 
@@ -682,6 +689,8 @@ class PygameApp:
             self.host_octets[i] = edit(self.host_octets[i], 3)
         elif key == "port":
             self.port_text = edit(self.port_text, 5)
+        elif key == "limit":
+            self.limit_text = edit(self.limit_text, 4)
         elif key.startswith("pkt_"):
             name = key[4:]
             val = self.packet_values.get(name, "")

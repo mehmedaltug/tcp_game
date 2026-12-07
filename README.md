@@ -25,7 +25,7 @@ packets on purpose) and `--machine-pretend` (pretends that packets were lost). T
 also be toggled live in the server window.
 
 Other options: `--machine-len 10` (bytes per machine packet; 40 makes the rwnd demo shorter), `--port 5050`, `--first A|B` (who sends first), `--time-limit 60`
-(seconds, 0 = off; set when starting the server from the command line), `--debug`
+(seconds, 0 = off; set in the server start menu or command line), `--debug`
 (writes hidden validity checks to `logs/checks_*.log`). `python main.py` with no
 arguments opens the role and mode selection screen.
 
