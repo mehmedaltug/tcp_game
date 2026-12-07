@@ -27,6 +27,16 @@ LINE = (211, 216, 210)
 GOLD = (184, 134, 11)
 
 
+def _timeline_layout(entries):
+    rows = []
+    offset = 0
+    for entry in entries:
+        height = 112 if entry["kind"] == "RESULT" else 82
+        rows.append((offset, height))
+        offset += height
+    return rows, offset
+
+
 def _local_ip():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -226,7 +236,6 @@ class PygameApp:
         self._text("TCP Game", left.x + 20, left.y + 16, INK, self.bold)
         role_text = "SERVER / Player A" if self.role == "server" else "CLIENT / Player B"
         self._text(role_text, left.x + 20, left.y + 48, TEAL, self.small)
-        self._text(self.status[:50], left.x + 20, left.y + 76, MUTED, self.small)
         if not self.session or not self.session.engine:
             self._text("Waiting for the other player", left.x + 20, left.y + 150, INK, self.bold)
             self._text(self.status[:52], left.x + 20, left.y + 184, MUTED, self.small)
@@ -237,12 +246,24 @@ class PygameApp:
         score = "A %d   :   %d B" % (self.session.engine.score["A"], self.session.engine.score["B"])
         self._text(score, left.x + 20, left.y + 108, INK, self.title_font)
         turn = self._turn_text()
-        self._text(turn[:54], left.x + 20, left.y + 158, TEAL, self.small)
         left_time = self.session.time_left()
-        timer = "Timer off" if left_time is None else "Time remaining: %d s" % int(left_time + .999)
-        self._text(timer, left.x + 20, left.y + 184, MUTED, self.small)
+        timer_rect = pygame.Rect(left.x + 20, left.y + 158, left.w - 40, 54)
+        timer_color = (116, 128, 124) if left_time is None else RED if left_time <= 10 else TEAL
+        pygame.draw.rect(self.screen, timer_color, timer_rect, border_radius=6)
+        self._text("TIME LEFT", timer_rect.x + 12, timer_rect.y + 7, (232, 241, 238), self.small)
+        timer = "OFF" if left_time is None else "%d s" % int(left_time + .999)
+        self._text(timer, timer_rect.right - 14, timer_rect.centery + 3, PANEL, self.bold, center=True)
+        self._text(turn[:52], left.x + 20, left.y + 220, TEAL, self.small)
 
-        form_y = left.y + 226
+        state = self.session.engine.state
+        self._text("NEXT PACKET STATE", left.x + 20, left.y + 245, MUTED, self.small)
+        for i, side in enumerate(("A", "B")):
+            side_state = state.sides[side]
+            summary = "%s  seq %d   ack %d   peer win %d" % (
+                side, side_state.snd_nxt, side_state.rcv_nxt, side_state.peer_rwnd)
+            self._text(summary, left.x + 20, left.y + 265 + i * 18, INK, self.small)
+
+        form_y = left.y + 302
         self._text("Send packet", left.x + 20, form_y, INK, self.bold)
         field_w = (left.w - 58) // 4
         names = ("seq", "ack", "rwnd", "len")
@@ -273,18 +294,13 @@ class PygameApp:
 
         log_y = form_y + (320 if self.role == "server" and self.session.mode == "auto" else
                           270 if self.role == "server" else 205)
-        self._text("EVENT LOG", left.x + 20, log_y, INK, self.bold)
-        log_rect = pygame.Rect(left.x + 20, log_y + 32, left.w - 40, max(80, left.bottom - log_y - 112))
-        self._panel(log_rect, (248, 249, 246))
-        clip = self.screen.get_clip()
-        self.screen.set_clip(log_rect.inflate(-8, -8))
-        line_h = 19
-        shown = max(1, (log_rect.h - 12) // line_h)
+        self._text("RECENT EVENTS", left.x + 20, log_y, INK, self.small)
+        line_h = 17
+        shown = 5
         start = max(0, len(self.log_lines) - shown - self.log_scroll)
         for i, line in enumerate(self.log_lines[start:start + shown]):
             col = GOLD if line.startswith(">> ") else MUTED if line.startswith("-- ") else INK
-            self._text(line[:47], log_rect.x + 8, log_rect.y + 7 + i * line_h, col, self.small)
-        self.screen.set_clip(clip)
+            self._text(line[:49], left.x + 20, log_y + 22 + i * line_h, col, self.small)
         self._button("save", "GRAPH SAVED" if self.save_feedback else "SAVE GRAPH + LOG",
                  (left.x + 20, left.bottom - 62, 190, 40), self._save, success=self.save_feedback)
         self._button("back", "CLOSE", (left.right - 112, left.bottom - 62, 92, 40), self._close)
@@ -295,11 +311,11 @@ class PygameApp:
         diagram = pygame.Rect(right.x + 12, right.y + 65, right.w - 24, right.h - 82)
         self._panel(diagram, (250, 251, 248))
         entries = self.session.engine.timeline_dicts()
-        row = 56
+        rows, content_height = _timeline_layout(entries)
         available_h = diagram.h - 76
-        max_scroll = max(0, len(entries) * row - available_h)
+        max_scroll = max(0, content_height - available_h)
         self.timeline_scroll = min(self.timeline_scroll, max_scroll)
-        if len(entries) * row > available_h and self.follow_latest:
+        if content_height > available_h and self.follow_latest:
             self.timeline_scroll = max_scroll
         old_clip = self.screen.get_clip()
         self.screen.set_clip(diagram.inflate(-2, -2))
@@ -314,7 +330,8 @@ class PygameApp:
         self._text(n_a, xa, diagram.y + 28, BLUE, self.small, center=True)
         self._text(n_b, xb, diagram.y + 28, GREEN, self.small, center=True)
         for i, entry in enumerate(entries):
-            y = ytop + i * row
+            offset, row_height = rows[i]
+            y = ytop + offset
             if y < diagram.y + 43 or y > diagram.bottom:
                 continue
             kind = entry["kind"]
@@ -330,14 +347,15 @@ class PygameApp:
                     label += "  [impossible]"
                 if entry.get("cancelled"):
                     label += "  (cancelled)"
-                self._draw_packet_label(label, (xa + xb) // 2, y - 8, color, xb - xa - 24)
+                self._draw_packet_label(label, (xa + xb) // 2, y - 25, color, xb - xa - 24)
             elif kind == "TIMEOUT":
                 x = xa if entry["side"] == "A" else xb
                 pygame.draw.circle(self.screen, RED, (x, y + 22), 8, 2)
                 self._text("#%d timeout -1" % entry["n"], x + (22 if x == xa else -22), y + 12,
                            RED, self.small, center=x != xa)
             else:
-                banner = pygame.Rect(xa + 18, y + 2, xb - xa - 36, row - 4)
+                banner_height = min(row_height - 4, self.result_font.get_linesize() * 3 + 10)
+                banner = pygame.Rect(xa + 18, y + 2, xb - xa - 36, banner_height)
                 pygame.draw.rect(self.screen, (255, 247, 215), banner, border_radius=4)
                 pygame.draw.rect(self.screen, GOLD, banner, 1, border_radius=4)
                 lines = self._wrap_lines(entry.get("text", ""), self.result_font, banner.w - 14, 3)
