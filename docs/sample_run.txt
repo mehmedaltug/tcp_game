@@ -29,7 +29,7 @@ TCP Game - sample run covering the six graded cases (two-player mode, A sends fi
      >> Scenario 1: A caught B's impossible packet. A +1. Packet #22 was impossible: rwnd=30 shrank more than received data (10 B) allows. Events #22-#23 are cancelled; back to the last valid state, B sends again.  Score A 1 : -1 B
      5 Declaring ERROR   #24  B -> A   seq=65 ack=150 rwnd=90 len=5 B sends again from the last valid state
      5 Declaring ERROR   #25  A -> B   ERROR (wrong)          wrong ERROR: A -1, game continues
-     >> Wrong ERROR: no impossible packet was sent. A -1. The ERROR is void; A must now send a proper packet.  Score A 0 : -1 B
+     >> Wrong ERROR: A had no impossible packet to report. A -1. The ERROR is void; A must now send a proper packet.  Score A 0 : -1 B
      5 Declaring ERROR   #26  A -> B   seq=150 ack=70 rwnd=100 len=10 A sends a proper packet
      6 Missed error      #27  B -> A   seq=80 ack=160 rwnd=100 len=5 seq jumps: expected 70
      6 Missed error      #28  A -> B   seq=160 ack=85 rwnd=100 len=10 A does not notice

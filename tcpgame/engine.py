@@ -300,9 +300,14 @@ class Engine:
                 self.timeline.append(TimelineEntry(n, "RESULT", None,
                                                    text="Wrong ERROR: %s -1, the game continues  ->  A %d : %d B"
                                                    % (side, self.score["A"], self.score["B"])))
-                out.append("Wrong ERROR: no impossible packet was sent. %s -1. The ERROR is "
-                           "void; %s must now send a proper packet.  Score A %d : %d B"
-                           % (side, side, self.score["A"], self.score["B"]))
+                # Same wording whether or not a packet is pending, so the message never
+                # reveals a hidden impossible packet (Rule 2).  The turn does not change.
+                t = self.state.turn
+                nxt = ("%s must now send a proper packet" % t if t == side
+                       else "the game continues and %s must still send" % t)
+                out.append("Wrong ERROR: %s had no impossible packet to report. %s -1. The ERROR "
+                           "is void; %s.  Score A %d : %d B"
+                           % (side, side, nxt, self.score["A"], self.score["B"]))
             return out
 
         # ---- normal packet

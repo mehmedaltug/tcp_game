@@ -204,5 +204,30 @@ class TurnAndErrorMessages(unittest.TestCase):
         self.assertTrue(e.check_packet("B", Packet(0, 150, 99, 10)))
 
 
+class WrongErrorWording(unittest.TestCase):
+    def test_wrong_error_by_waiting_side_names_turn_holder(self):
+        e = Engine("A")
+        for ev in [pkt("A", 0, 0, 100, 60), pkt("B", 0, 60, 40, 5),
+                   pkt("A", 60, 5, 100, 40), pkt("B", 5, 100, 0, 5)]:
+            e.apply(ev)
+        self.assertEqual((e.turn, e.duty), ("B", True))
+        msgs = e.apply(err("A"))
+        self.assertIn("B must still send", msgs[0])
+        self.assertEqual(e.turn, "B")
+        self.assertEqual(e.score, {"A": -1, "B": 0})
+
+    def test_wrong_error_does_not_reveal_pending_impossible_packet(self):
+        e = Engine("A")
+        e.apply(pkt("A", 0, 0, 100, 10))
+        e.apply(pkt("B", 0, 10, 100, 95))
+        e.apply(pkt("A", 10, 5, 0, 5))           # impossible, A keeps the turn (window 0)
+        msgs = e.apply(err("A"))                  # A reports itself before B answered
+        self.assertNotIn("no impossible packet was sent", msgs[0])
+        self.assertEqual(e.score, {"A": -1, "B": 0})
+        self.assertIsNotNone(e.bad)               # B can still catch it
+        e.apply(err("B"))
+        self.assertEqual(e.score, {"A": -1, "B": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
