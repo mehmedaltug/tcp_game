@@ -4,6 +4,8 @@ import math
 import os
 import queue
 import socket
+import subprocess
+import sys
 import threading
 import time
 
@@ -1054,8 +1056,23 @@ class PygameApp:
         opts = dict(role=self.role, host=host, port=port, mode=self.mode, first=self.first,
                     time_limit=limit, max_rwnd=max_rwnd, late_acks=self.late_acks,
                     machine_errors=self.machine_errors,
-                    machine_pretend=self.machine_pretend, machine_len=mlen)
+                    machine_pretend=self.machine_pretend, machine_len=mlen,
+                    open_client=True)
         self._start(opts)
+
+    def _open_local_client(self, port):
+        """Auto mode: open the human player's window (player B) on this computer.
+
+        It is still a separate client program that connects to this server over a
+        TCP socket, so the client-server architecture stays the same."""
+        main_py = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
+        try:
+            self.local_client = subprocess.Popen(
+                [sys.executable, main_py, "client", "--host", "127.0.0.1", "--port", str(port)])
+            self.status = "Machine (A) is ready on port %d; opening your player window (B)..." % port
+        except OSError as exc:
+            self.status = ("Could not open the player window (%s). Start it yourself: "
+                           "python main.py client --host 127.0.0.1 --port %d" % (exc, port))
 
     def _start(self, opts):
         self.opts = opts
@@ -1089,6 +1106,8 @@ class PygameApp:
             self.accept_q = queue.Queue()
             net.accept_async(self.listener, self.accept_q)
             self.status = "Listening on port %d; waiting for client..." % opts["port"]
+            if opts.get("mode") == "auto" and opts.get("open_client"):
+                self._open_local_client(opts["port"])
         else:
             result_q = queue.Queue()
             self.connect_q = result_q

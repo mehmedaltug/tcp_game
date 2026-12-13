@@ -15,10 +15,14 @@ Two-player mode (human vs human):
     python main.py server --mode two          # player A, listens on port 5050
     python main.py client --host 127.0.0.1    # player B, connects
 
-Auto mode (human vs machine; the machine plays A inside the server program):
+Auto mode (human vs machine; the machine plays A inside the server program).
+One command, your player window opens by itself:
 
-    python main.py server --mode auto --first B
-    python main.py client --host 127.0.0.1
+    python main.py server --mode auto --first B --open-client
+
+From the start screen (`python main.py`): choose SERVER, VS MACHINE (AUTO), START GAME;
+your player window opens automatically. To play from another computer instead, leave out
+`--open-client` and run `python main.py client --host <server IP>` there.
 
 Machine switches (off by default = demo setting): `--machine-errors` (sends impossible
 packets on purpose) and `--machine-pretend` (pretends that packets were lost). They can
