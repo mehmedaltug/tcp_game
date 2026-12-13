@@ -111,6 +111,7 @@ class PygameApp:
         self.machine_len = "10"
         self.machine_errors = False
         self.machine_pretend = False
+        self.late_acks = True
 
         self.fields = {}
         self.buttons = {}
@@ -151,6 +152,7 @@ class PygameApp:
             self.machine_len = str(opts.get("machine_len", 10))
             self.machine_errors = opts.get("machine_errors", False)
             self.machine_pretend = opts.get("machine_pretend", False)
+            self.late_acks = opts.get("late_acks", True)
             if "host" in opts and opts["host"]:
                 parts = str(opts["host"]).split(".")
                 if len(parts) == 4:
@@ -393,6 +395,12 @@ class PygameApp:
             self._field("max_rwnd", "", (x + 536, y, 88, 36), self.max_rwnd_text,
                         focused=self.focus == "max_rwnd")
         y += 48
+        if server:
+            self._button("late_acks", "Late-arrival ACKs: %s" % ("ON" if self.late_acks else "OFF (strict GBN)"),
+                         (x, y, 260, 36), lambda: self._toggle("late_acks"), selected=self.late_acks)
+            self._text("ON: a packet first treated as lost may be acknowledged later.",
+                       x + 274, y + 10, MUTED, self.small)
+            y += 48
 
         if server and self.mode == "auto":
             self._button("machine_errors", "Impossible packets: %s" % ("ON" if self.machine_errors else "OFF"),
@@ -1044,7 +1052,8 @@ class PygameApp:
             self._toast("Invalid connection or game settings", RED)
             return
         opts = dict(role=self.role, host=host, port=port, mode=self.mode, first=self.first,
-                    time_limit=limit, max_rwnd=max_rwnd, machine_errors=self.machine_errors,
+                    time_limit=limit, max_rwnd=max_rwnd, late_acks=self.late_acks,
+                    machine_errors=self.machine_errors,
                     machine_pretend=self.machine_pretend, machine_len=mlen)
         self._start(opts)
 
@@ -1100,6 +1109,7 @@ class PygameApp:
         max_rwnd = max(1, int(o.get("max_rwnd", MAX_RWND)))
         self.session = Session(self.role, conn, mode=o.get("mode", "two"), first=o.get("first", "A"),
                                time_limit=o.get("time_limit", 60), max_rwnd=max_rwnd,
+                               late_acks=o.get("late_acks", True),
                                bot_cfg=cfg, debug=self.debug)
         self.session.on_event = self._on_event
         self.session.on_info = self._info
