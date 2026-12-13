@@ -13,7 +13,7 @@ from tcpgame.session import Session  # noqa: E402
 PORT = 5099
 
 
-def make_pair(mode="two", first="A", time_limit=0, max_rwnd=100, cfg=None, port=PORT):
+def make_pair(mode="two", first="A", time_limit=0, max_rwnd=100, cfg=None, port=PORT, late_acks=True):
     srv = net.listen(port, "127.0.0.1")
     q = queue.Queue()
     net.accept_async(srv, q)
@@ -21,7 +21,8 @@ def make_pair(mode="two", first="A", time_limit=0, max_rwnd=100, cfg=None, port=
     sconn, _ = q.get(timeout=5)
     srv.close()
     s = Session("server", sconn, mode=mode, first=first, time_limit=time_limit,
-                max_rwnd=max_rwnd, bot_cfg=cfg or BotConfig(), log_dir=None, bot_delay=0.0)
+                max_rwnd=max_rwnd, bot_cfg=cfg or BotConfig(), log_dir=None, bot_delay=0.0,
+                late_acks=late_acks)
     c = Session("client", cconn, log_dir=None)
     return s, c
 
@@ -81,7 +82,38 @@ class TwoPlayer(unittest.TestCase):
         c.close()
 
 
+    def test_late_acks_setting_synced_to_client(self):
+        for i, flag in enumerate((True, False)):
+            s, c = make_pair(port=PORT + 4 + i, late_acks=flag)
+            pump(s, c, until=lambda: c.engine is not None)
+            self.assertEqual(c.engine.late_acks, flag)
+            self.assertEqual(s.engine.late_acks, flag)
+            s.close()
+            c.close()
+
+
 class AutoMode(unittest.TestCase):
+    def test_machine_accepts_late_arrival_ack(self):
+        """B first treats the machine's packet as lost, later acks it: no ERROR."""
+        s, c = make_pair(mode="auto", first="A", port=PORT + 6)
+        pump(s, c, until=lambda: c.engine is not None and c.engine.event_count == 1)
+        first = c.engine.timeline[0].pkt
+        end1 = first["seq"] + first["length"]
+        self.assertIsNone(c.act(P(0, 0, 100, 5)))           # pretend it was lost
+        pump(s, c, until=lambda: c.engine.event_count == 3)
+        second = c.engine.timeline[2].pkt
+        end2 = second["seq"] + second["length"]
+        self.assertGreater(end2, end1)
+        self.assertIsNone(c.act(P(5, end2, 100, 5)))        # now everything "arrived"
+        pump(s, c, until=lambda: c.engine.event_count == 5)
+        kinds = [e.kind for e in c.engine.timeline]
+        self.assertNotIn("ERROR", kinds)
+        self.assertEqual(c.engine.score, {"A": 0, "B": 0})
+        self.assertIsNone(c.engine.bad)
+        self.assertTrue(c.sync_ok)
+        s.close()
+        c.close()
+
     def test_machine_valid_and_catches(self):
         s, c = make_pair(mode="auto", first="B", port=PORT + 1)
         pump(s, c, until=lambda: c.engine is not None)

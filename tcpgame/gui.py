@@ -111,6 +111,7 @@ class PygameApp:
         self.machine_len = "10"
         self.machine_errors = False
         self.machine_pretend = False
+        self.late_acks = True
 
         self.fields = {}
         self.buttons = {}
@@ -151,6 +152,7 @@ class PygameApp:
             self.machine_len = str(opts.get("machine_len", 10))
             self.machine_errors = opts.get("machine_errors", False)
             self.machine_pretend = opts.get("machine_pretend", False)
+            self.late_acks = opts.get("late_acks", True)
             if "host" in opts and opts["host"]:
                 parts = str(opts["host"]).split(".")
                 if len(parts) == 4:
@@ -393,6 +395,12 @@ class PygameApp:
             self._field("max_rwnd", "", (x + 536, y, 88, 36), self.max_rwnd_text,
                         focused=self.focus == "max_rwnd")
         y += 48
+        if server:
+            self._button("late_acks", "Late-arrival ACKs: %s" % ("ON" if self.late_acks else "OFF (strict GBN)"),
+                         (x, y, 260, 36), lambda: self._toggle("late_acks"), selected=self.late_acks)
+            self._text("ON: a packet first treated as lost may be acknowledged later.",
+                       x + 274, y + 10, MUTED, self.small)
+            y += 48
 
         if server and self.mode == "auto":
             self._button("machine_errors", "Impossible packets: %s" % ("ON" if self.machine_errors else "OFF"),
@@ -401,6 +409,9 @@ class PygameApp:
             self._button("machine_pretend", "Pretend loss: %s" % ("ON" if self.machine_pretend else "OFF"),
                          (x + 236, y, 192, 36), lambda: self._toggle("machine_pretend"),
                          selected=self.machine_pretend)
+            self._text("Machine len", x + 446, y + 8, MUTED, self.small_bold)
+            self._field("machine_len", "", (x + 536, y, 88, 36), self.machine_len,
+                        focused=self.focus == "machine_len")
 
         btn_y = max(y + 48, panel.bottom - 66)
         self._button("start", "START GAME", (x, btn_y, 210, 44), self._start_from_form, accent=True)
@@ -1031,17 +1042,19 @@ class PygameApp:
             limit = int(self.limit_text)
             max_rwnd = int(self.max_rwnd_text)
             host = ".".join(str(int(v)) for v in self.host_octets)
-            if not 1 <= port <= 65535 or limit < 0 or max_rwnd < 1:
+            mlen = int(self.machine_len)
+            if not 1 <= port <= 65535 or limit < 0 or max_rwnd < 1 or mlen < 1:
                 raise ValueError
             if any(not 0 <= int(v) <= 255 for v in self.host_octets):
                 raise ValueError
         except ValueError:
-            self.status = "Enter valid IP (0-255), port (1-65535), time limit (>=0), and max rwnd (>=1)."
+            self.status = "Enter valid IP (0-255), port (1-65535), time limit (>=0), max rwnd and machine len (>=1)."
             self._toast("Invalid connection or game settings", RED)
             return
         opts = dict(role=self.role, host=host, port=port, mode=self.mode, first=self.first,
-                    time_limit=limit, max_rwnd=max_rwnd, machine_errors=self.machine_errors,
-                    machine_pretend=self.machine_pretend, machine_len=int(self.machine_len))
+                    time_limit=limit, max_rwnd=max_rwnd, late_acks=self.late_acks,
+                    machine_errors=self.machine_errors,
+                    machine_pretend=self.machine_pretend, machine_len=mlen)
         self._start(opts)
 
     def _start(self, opts):
@@ -1096,6 +1109,7 @@ class PygameApp:
         max_rwnd = max(1, int(o.get("max_rwnd", MAX_RWND)))
         self.session = Session(self.role, conn, mode=o.get("mode", "two"), first=o.get("first", "A"),
                                time_limit=o.get("time_limit", 60), max_rwnd=max_rwnd,
+                               late_acks=o.get("late_acks", True),
                                bot_cfg=cfg, debug=self.debug)
         self.session.on_event = self._on_event
         self.session.on_info = self._info
@@ -1265,7 +1279,8 @@ class PygameApp:
                 self.replace_on_input = True
             elif self.state == "launcher":
                 order = (["ip0", "ip1", "ip2", "ip3", "port"]
-                         if self.role == "client" else ["port", "limit", "max_rwnd"])
+                         if self.role == "client" else
+                         ["port", "limit", "max_rwnd"] + (["machine_len"] if self.mode == "auto" else []))
                 idx = order.index(self.focus) if self.focus in order else (-1 if direction > 0 else 0)
                 self.focus = order[(idx + direction) % len(order)]
                 self.replace_on_input = True
@@ -1309,6 +1324,8 @@ class PygameApp:
             self.limit_text = edit(self.limit_text, 4)
         elif key == "max_rwnd":
             self.max_rwnd_text = edit(self.max_rwnd_text, 6)
+        elif key == "machine_len":
+            self.machine_len = edit(self.machine_len, 3)
         elif key.startswith("pkt_"):
             name = key[4:]
             val = self.packet_values.get(name, "")

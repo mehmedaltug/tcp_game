@@ -24,6 +24,9 @@ def main():
     ap.add_argument("--time-limit", type=int, default=60, help="seconds, 0 = off (server only)")
     ap.add_argument("--max-rwnd", type=int, default=MAX_RWND,
                     help="initial/max receive window size (server only, default %d)" % MAX_RWND)
+    ap.add_argument("--strict-gbn-acks", action="store_true",
+                    help="do NOT allow acknowledging a packet that was earlier treated as lost "
+                         "(by default a late arrival may be acknowledged, as in the lecture)")
     ap.add_argument("--machine-errors", action="store_true",
                     help="auto mode: machine sends impossible packets on purpose")
     ap.add_argument("--machine-pretend", action="store_true",
@@ -39,7 +42,7 @@ def main():
         run(None, debug=a.debug)
     else:
         run(dict(role=a.role, host=a.host, port=a.port, mode=a.mode, first=a.first,
-                 time_limit=a.time_limit, max_rwnd=a.max_rwnd, machine_errors=a.machine_errors,
+                 time_limit=a.time_limit, max_rwnd=a.max_rwnd, late_acks=not a.strict_gbn_acks, machine_errors=a.machine_errors,
                  machine_pretend=a.machine_pretend, machine_len=a.machine_len), debug=a.debug)
 
 

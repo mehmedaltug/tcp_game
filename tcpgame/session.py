@@ -45,7 +45,7 @@ def describe(entry) -> str:
 
 class Session:
     def __init__(self, role: str, conn: Connection, mode: str = "two", first: str = "A",
-                 time_limit: int = 60, max_rwnd: int = MAX_RWND, bot_cfg: Optional[BotConfig] = None,
+                 time_limit: int = 60, max_rwnd: int = MAX_RWND, late_acks: bool = True, bot_cfg: Optional[BotConfig] = None,
                  log_dir: Optional[str] = "logs", bot_delay: float = 0.8, debug: bool = False):
         self.role = role                       # "server" or "client"
         self.side = "A" if role == "server" else "B"
@@ -54,10 +54,11 @@ class Session:
         self.first = first
         self.time_limit = time_limit
         self.max_rwnd = max(1, int(max_rwnd))
+        self.late_acks = bool(late_acks)
         self.bot_cfg = bot_cfg or BotConfig()
         self.bot_delay = bot_delay
         self.debug = debug
-        self.engine: Optional[Engine] = Engine(first, max_rwnd=self.max_rwnd) if role == "server" else None
+        self.engine: Optional[Engine] = Engine(first, max_rwnd=self.max_rwnd, late_acks=self.late_acks) if role == "server" else None
         self.bot = Bot("A", self.bot_cfg) if (role == "server" and mode == "auto") else None
         self.awaiting = False                  # client: action sent, waiting for answer
         self._action_seq = 0
@@ -83,6 +84,7 @@ class Session:
         if role == "server":
             self.conn.send({"type": "WELCOME", "version": PROTOCOL_VERSION, "mode": mode,
                             "first": first, "time_limit": time_limit, "max_rwnd": self.max_rwnd,
+                            "late_acks": self.late_acks,
                             "server_side": "A", "client_side": "B", "bot": self._bot_info()})
             self._reset_timer()
         else:
@@ -228,7 +230,8 @@ class Session:
             self.first = msg["first"]
             self.time_limit = msg["time_limit"]
             self.max_rwnd = max(1, int(msg.get("max_rwnd", MAX_RWND)))
-            self.engine = Engine(self.first, max_rwnd=self.max_rwnd)
+            self.late_acks = bool(msg.get("late_acks", True))
+            self.engine = Engine(self.first, max_rwnd=self.max_rwnd, late_acks=self.late_acks)
             self.started = True
             self.last_event_at = time.monotonic()
             self.on_info("Connected. Mode: %s, first sender: %s, max rwnd: %d, time limit: %ss."

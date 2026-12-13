@@ -25,7 +25,9 @@ packets on purpose) and `--machine-pretend` (pretends that packets were lost). T
 also be toggled live in the server window.
 
 Other options: `--machine-len 10` (bytes per machine packet; 40 makes the rwnd demo shorter), `--port 5050`, `--first A|B` (who sends first), `--time-limit 60`
-(seconds, 0 = off; adjustable from the server start menu, command line, or live in-game), `--debug`
+(seconds, 0 = off; adjustable from the server start menu, command line, or live in-game),
+`--max-rwnd 100` (keep 100 for the demo), `--strict-gbn-acks` (turns late-arrival ACKs off, see
+below), `--debug`
 (writes hidden validity checks to `logs/checks_*.log`). `python main.py` with no
 arguments opens the role and mode selection screen.
 
@@ -35,6 +37,24 @@ their own seq, ack, and rwnd values, along with len, then presses Enter / "Send
 packet" or presses "Send ERROR". The packet
 exchange diagram updates in real time. "Save graph + log" writes PNG, JSON, and
 text files under `logs/`.
+
+## Rules in short (how the game judges a packet)
+
+- Start: seq=0, ack=0, rwnd=100 on both sides. len must be at least 1, rwnd 0..100.
+- seq must continue where the sender's last data ended. Going back is allowed only
+  after 3 duplicate ACKs, to the first unacknowledged byte (Go-Back-N fast retransmit;
+  there is no retransmission timeout). Data must fit in the peer's window.
+- ack can never point into the middle of a packet or past data that was sent.
+  Late arrival (on by default): a packet first treated as lost may later be acknowledged,
+  as the lecture allows ("first it did not arrive, then I acted as if it arrived").
+- rwnd may only shrink by the bytes just received.
+- 3rd duplicate ACK: the sender must retransmit from the acked byte on its next packet.
+- rwnd=0: the side that closed its window must send again (with an open window). If its
+  time runs out it gets -1 and its window-closing packet is taken back; it sends again
+  from the state before that packet.
+- ERROR: Scenario 1 (catcher +1), Scenario 2 (sender reports own trap +1), Scenario 3
+  (nobody noticed, both -1), wrong ERROR -1. After each scenario the game returns to the
+  last valid state. Validity is never shown before a scenario ends.
 
 ## Tests and sample run
 
