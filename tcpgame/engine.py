@@ -57,6 +57,7 @@ class SideState:
     rcv_nxt: int = 0        # next byte expected from the peer (= last ack this side sent)
     adv_rwnd: int = INIT_RWND     # last window this side advertised
     pending_rx: List[Tuple[int, int]] = field(default_factory=list)  # peer packets (seq,len) not yet answered
+    sent_ends: List[int] = field(default_factory=list)  # seq+len of every packet this side sent
 
 
 @dataclass
@@ -93,8 +94,13 @@ class BadPacket:
 
 
 class Engine:
-    def __init__(self, first: str = "A", max_rwnd: int = MAX_RWND):
+    def __init__(self, first: str = "A", max_rwnd: int = MAX_RWND, late_acks: bool = True):
         self.first = first
+        # late_acks: a receiver may later acknowledge data it earlier treated as lost,
+        # as if the packet had only been delayed (the instructor allowed this in both
+        # lectures).  False = strict Go-Back-N receiver (ack only in-order arrivals).
+        self.late_acks = bool(late_acks)
+        self.last_pkt = None        # (snapshot before the last packet, timeline index, sender)
         self.max_rwnd = max(1, int(max_rwnd))
         self.state = ProtoState(
             sides={"A": SideState(peer_rwnd=self.max_rwnd, adv_rwnd=self.max_rwnd),
@@ -135,6 +141,23 @@ class Engine:
             else:
                 break   # Go-Back-N: an out-of-order packet and everything after it is discarded
         return opts
+
+    def ack_allowed(self, side: str, st: Optional[ProtoState] = None) -> List[int]:
+        """Every ack value that `side` may send now (used by the validity check).
+
+        Go-Back-N acks (ack_options) are always allowed.  With late_acks, the
+        receiver may also acknowledge up to the end of ANY packet the other side has
+        already sent: that data may simply have been delayed and arrived in order
+        later ("it did not arrive, then it arrived").  An ack can never go back, point
+        into the middle of a packet, or cover bytes that were never sent."""
+        st = st or self.state
+        opts = self.ack_options(side, st)
+        if not self.late_acks:
+            return opts
+        s = st.sides[side]
+        peer = st.sides[other(side)]
+        extra = {e for e in peer.sent_ends if s.rcv_nxt < e <= peer.snd_max}
+        return sorted(set(opts) | extra)
 
     def min_rwnd(self, side: str, st: Optional[ProtoState] = None) -> int:
         s = (st or self.state).sides[side]
@@ -188,7 +211,7 @@ class Engine:
                 else:
                     r.append("seq=%d skips unsent data" % p.seq)
         # R4 acknowledgment number (cumulative ACK, Go-Back-N receiver)
-        opts = self.ack_options(side, st)
+        opts = self.ack_allowed(side, st)
         if p.ack not in opts:
             if detailed:
                 if len(opts) == 1:
@@ -237,6 +260,8 @@ class Engine:
             s.retransmit_due = False
             s.dup_acks = 0
         s.snd_nxt = p.seq + max(p.length, 0)
+        if p.length >= 1:
+            s.sent_ends.append(s.snd_nxt)
         s.snd_max = max(s.snd_max, s.snd_nxt)
         s.rcv_nxt = p.ack            # what the sender has acknowledged
         s.adv_rwnd = p.rwnd
@@ -278,8 +303,24 @@ class Engine:
         if kind == "TIMEOUT":
             self.score[side] -= 1
             self.timeline.append(TimelineEntry(n, "TIMEOUT", side, text="no response in time"))
-            out.append("%s did not send in time (Rule 3): %s -1.  Score A %d : %d B"
-                       % (side, side, self.score["A"], self.score["B"]))
+            lp = self.last_pkt
+            if (self.state.duty and side == self.state.turn and self.bad is None
+                    and lp is not None and lp[2] == side):
+                # The side that closed the window did not reopen it in time: it loses the
+                # point and its window-closing packet is taken back, so it sends again
+                # from the state before that packet (as explained in the lecture).
+                snap, idx, _ = lp
+                entry = self.timeline[idx]
+                entry.cancelled = True
+                self.state = snap
+                self.last_pkt = None
+                out.append("%s closed the window and did not send in time (Rule 3): %s -1. "
+                           "Packet #%d is cancelled; %s sends again from the state before it.  "
+                           "Score A %d : %d B" % (side, side, entry.n, side,
+                                                  self.score["A"], self.score["B"]))
+            else:
+                out.append("%s did not send in time (Rule 3): %s -1.  Score A %d : %d B"
+                           % (side, side, self.score["A"], self.score["B"]))
             return out
 
         if kind == "ERROR":
@@ -300,9 +341,14 @@ class Engine:
                 self.timeline.append(TimelineEntry(n, "RESULT", None,
                                                    text="Wrong ERROR: %s -1, the game continues  ->  A %d : %d B"
                                                    % (side, self.score["A"], self.score["B"])))
-                out.append("Wrong ERROR: no impossible packet was sent. %s -1. The ERROR is "
-                           "void; %s must now send a proper packet.  Score A %d : %d B"
-                           % (side, side, self.score["A"], self.score["B"]))
+                # Same wording whether or not a packet is pending, so the message never
+                # reveals a hidden impossible packet (Rule 2).  The turn does not change.
+                t = self.state.turn
+                nxt = ("%s must now send a proper packet" % t if t == side
+                       else "the game continues and %s must still send" % t)
+                out.append("Wrong ERROR: %s had no impossible packet to report. %s -1. The ERROR "
+                           "is void; %s.  Score A %d : %d B"
+                           % (side, side, nxt, self.score["A"], self.score["B"]))
             return out
 
         # ---- normal packet
@@ -315,8 +361,12 @@ class Engine:
             detailed = self.check_packet(side, p, detailed=True) if reasons else []
             self.debug_log.append("#%d %s->%s %s : %s" % (n, side, other(side), p,
                                   "VALID" if not detailed else "IMPOSSIBLE: " + "; ".join(detailed)))
+            before = self.state.copy()
             if reasons:
-                self.bad = BadPacket(side, len(self.timeline) - 1, self.state.copy(), reasons)
+                self.bad = BadPacket(side, len(self.timeline) - 1, before, reasons)
+                self.last_pkt = None
+            else:
+                self.last_pkt = (before, len(self.timeline) - 1, side)
             self._apply_packet(self.state, side, p)
             return out
 
@@ -357,6 +407,7 @@ class Engine:
                 e.cancelled = True
         self.state = b.snapshot
         self.bad = None
+        self.last_pkt = None
         msg = ("%s Packet #%d was impossible: %s. Events #%d-#%d are cancelled; back to the "
                "last valid state, %s sends again.  Score A %d : %d B"
                % (headline, first_n, "; ".join(b.reasons), first_n, last_n, self.state.turn,
@@ -371,7 +422,7 @@ class Engine:
     def checksum(self) -> str:
         """Compact fingerprint used to verify that both programs agree."""
         data = {"score": self.score, "turn": self.state.turn, "duty": self.state.duty,
-                "max_rwnd": self.max_rwnd,
+                "max_rwnd": self.max_rwnd, "late_acks": self.late_acks,
                 "sides": {k: asdict(v) for k, v in self.state.sides.items()},
                 "bad": None if self.bad is None else self.bad.sender, "n": self.event_count}
         return hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()[:10]
